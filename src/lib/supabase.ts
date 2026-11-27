@@ -23,15 +23,37 @@ export const isSupabaseConfigured: boolean = Boolean(
 export const supabaseUrl: string = isSupabaseConfigured ? rawUrl : 'https://placeholder.supabase.co';
 const supabaseKey: string = isSupabaseConfigured ? rawAnonKey : 'placeholder-anon-key';
 
+// SSR-safe storage adapter: avoids "window is not defined" during web static rendering
+const safeStorage = {
+  getItem: async (key: string): Promise<string | null> => {
+    if (Platform.OS === 'web' && typeof window === 'undefined') {
+      return null;
+    }
+    return AsyncStorage.getItem(key);
+  },
+  setItem: async (key: string, value: string): Promise<void> => {
+    if (Platform.OS === 'web' && typeof window === 'undefined') {
+      return;
+    }
+    await AsyncStorage.setItem(key, value);
+  },
+  removeItem: async (key: string): Promise<void> => {
+    if (Platform.OS === 'web' && typeof window === 'undefined') {
+      return;
+    }
+    await AsyncStorage.removeItem(key);
+  },
+};
+
 /**
  * Singleton Supabase Client instance typed with generated PostgreSQL 17 database schema.
- * Uses AsyncStorage for session persistence and disables URL session detection (standard for Expo).
+ * Uses safeStorage for session persistence and disables URL session detection (standard for Expo).
  */
 export const supabase: SupabaseClient<Database> = createClient<Database>(supabaseUrl, supabaseKey, {
   auth: {
-    storage: AsyncStorage,
-    autoRefreshToken: isSupabaseConfigured,
-    persistSession: isSupabaseConfigured,
+    storage: safeStorage,
+    autoRefreshToken: isSupabaseConfigured && (Platform.OS !== 'web' || typeof window !== 'undefined'),
+    persistSession: isSupabaseConfigured && (Platform.OS !== 'web' || typeof window !== 'undefined'),
     detectSessionInUrl: false,
   },
 });
