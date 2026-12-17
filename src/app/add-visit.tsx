@@ -250,7 +250,7 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
       };
       await updateVisit(updated);
       Alert.alert('Visit Updated', 'Your journal entry has been updated successfully.', [
-        { text: 'Done', onPress: () => router.replace('/(tabs)/journal') },
+        { text: 'Done', onPress: () => router.replace('/journal') },
       ]);
     } else {
       const newVisit: Visit = {
@@ -269,7 +269,7 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
         createdAt: new Date().toISOString(),
       };
       await addVisit(newVisit);
-      router.replace('/(tabs)/journal');
+      router.replace('/journal');
     }
   };
 

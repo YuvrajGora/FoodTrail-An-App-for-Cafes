@@ -11,7 +11,6 @@ const activeIcons: Record<string, TabIconName> = {
   bucket: 'bookmark',
   map: 'map',
   profile: 'person',
-  journal: 'book',
 };
 
 const inactiveIcons: Record<string, TabIconName> = {
@@ -20,7 +19,6 @@ const inactiveIcons: Record<string, TabIconName> = {
   bucket: 'bookmark-outline',
   map: 'map-outline',
   profile: 'person-outline',
-  journal: 'book-outline',
 };
 
 export default function TabLayout() {
@@ -66,7 +64,6 @@ export default function TabLayout() {
       <Tabs.Screen name="bucket" options={{ title: 'Bucket List' }} />
       <Tabs.Screen name="map" options={{ title: 'Map' }} />
       <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
-      <Tabs.Screen name="journal" options={{ href: null, title: 'Journal' }} />
     </Tabs>
   );
 }

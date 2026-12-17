@@ -464,7 +464,7 @@ export default function ProfileScreen() {
 
           <Pressable
             style={({ pressed }) => [styles.actionButton, pressed && { opacity: 0.8 }]}
-            onPress={() => router.push('/(tabs)/journal')}
+            onPress={() => router.push('/journal')}
             android_ripple={{ color: 'rgba(0,0,0,0.05)' }}
           >
             <View style={styles.actionLeft}>

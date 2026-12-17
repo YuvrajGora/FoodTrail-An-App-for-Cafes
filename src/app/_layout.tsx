@@ -14,6 +14,7 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="place/[id]" />
+          <Stack.Screen name="journal" />
           <Stack.Screen name="add-visit" options={{ presentation: 'modal' }} />
           <Stack.Screen name="profile" />
         </Stack>

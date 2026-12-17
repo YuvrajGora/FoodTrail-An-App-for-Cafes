@@ -4,12 +4,12 @@ import {
   FlatList,
   Image,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/SearchBar';
@@ -36,12 +36,21 @@ function formatDateDisplay(dateStr: string): string {
 
 export default function JournalScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { visits, places, deleteVisit } = useFoodTrail();
 
   // Search, filter & sort states
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterTag>('all');
   const [sortOption, setSortOption] = useState<SortOption>('recent');
+
+  const handleGoBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/profile');
+    }
+  };
 
   // Filtered & sorted visits
   const displayedVisits = useMemo(() => {
@@ -102,6 +111,19 @@ export default function JournalScreen() {
 
   const renderHeader = () => (
     <View style={styles.headerContainer}>
+      <View style={styles.topNav}>
+        <Pressable
+          style={({ pressed }) => [styles.backBtn, pressed && { opacity: 0.65 }]}
+          onPress={handleGoBack}
+          hitSlop={12}
+          accessibilityRole="button"
+          accessibilityLabel="Back to previous screen"
+        >
+          <Ionicons name="arrow-back" size={18} color={colors.accent} />
+          <Text style={styles.backText}>BACK</Text>
+        </Pressable>
+      </View>
+
       <View style={styles.titleRow}>
         <View style={{ flex: 1 }}>
           <Text style={styles.kicker}>YOUR PERSONAL DINING LOG</Text>
@@ -248,13 +270,16 @@ export default function JournalScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
       <FlatList
         data={displayedVisits}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 28 },
+        ]}
         showsVerticalScrollIndicator={false}
         renderItem={({ item }) => {
           const place = places.find((p) => p.id === item.placeId);
@@ -411,13 +436,30 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   listContent: {
-    padding: 20,
-    paddingBottom: 48,
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    paddingTop: 12,
     gap: 14,
   },
   headerContainer: {
-    gap: 16,
+    gap: 14,
     marginBottom: 6,
+  },
+  topNav: {
+    paddingVertical: 2,
+  },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
+  backText: {
+    color: colors.accent,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1.2,
   },
   titleRow: {
     flexDirection: 'row',
@@ -433,9 +475,9 @@ const styles = StyleSheet.create({
   },
   title: {
     color: colors.ink,
-    fontSize: 32,
+    fontSize: 30,
     fontWeight: '900',
-    letterSpacing: -1,
+    letterSpacing: -0.9,
   },
   sub: {
     color: colors.muted,
@@ -722,7 +764,7 @@ const styles = StyleSheet.create({
     padding: 32,
     alignItems: 'center',
     gap: 12,
-    marginTop: 20,
+    marginTop: 16,
   },
   emptyIconCircle: {
     width: 64,
