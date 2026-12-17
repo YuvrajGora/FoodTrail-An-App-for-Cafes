@@ -20,6 +20,7 @@ import {
   LocationOption,
   LocationPickerModal,
 } from '@/components/LocationPickerModal';
+import { useAuth } from '@/context/AuthContext';
 import { useFoodTrail } from '@/context/FoodTrailContext';
 import { colors, radius } from '@/theme/colors';
 import type { Place } from '@/types';
@@ -95,7 +96,20 @@ const CATEGORIES: CategoryItem[] = [
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { user, profile } = useAuth();
   const { places, savedIds, visits, toggleSaved } = useFoodTrail();
+
+  const headerInitials = useMemo(() => {
+    if (!user) return 'FT';
+    const name = profile?.displayName || user.user_metadata?.full_name || user.user_metadata?.display_name;
+    if (name && typeof name === 'string' && name.trim()) {
+      const parts = name.trim().split(/\s+/);
+      if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+      return name.trim().substring(0, 2).toUpperCase();
+    }
+    if (user.email) return user.email.substring(0, 2).toUpperCase();
+    return 'FT';
+  }, [user, profile?.displayName]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -170,7 +184,7 @@ export default function HomeScreen() {
           accessibilityRole="button"
           accessibilityLabel="Open user profile"
         >
-          <Text style={styles.avatarText}>YG</Text>
+          <Text style={styles.avatarText}>{headerInitials}</Text>
         </Pressable>
       </View>
 

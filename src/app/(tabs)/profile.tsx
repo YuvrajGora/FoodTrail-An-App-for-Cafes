@@ -15,12 +15,46 @@ import { Ionicons } from '@expo/vector-icons';
 import { Screen } from '@/components/Screen';
 import { useAuth } from '@/context/AuthContext';
 import { useFoodTrail } from '@/context/FoodTrailContext';
+import type { UserProfile } from '@/types';
 import { getRestaurantImage } from '@/data/restaurantImages';
 import { colors, radius } from '@/theme/colors';
 
+function formatMemberSince(isoDate?: string | null): string | null {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+}
+
+function getInitials(name?: string | null, email?: string | null): string {
+  if (name && name.trim()) {
+    const parts = name.trim().split(/\s+/);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return name.trim().substring(0, 2).toUpperCase();
+  }
+  if (email && email.trim()) {
+    return email.trim().substring(0, 2).toUpperCase();
+  }
+  return 'FT';
+}
+
 export default function ProfileScreen() {
   const router = useRouter();
-  const { user, isGuest, isConfigured, signIn, signUp, signOut } = useAuth();
+  const {
+    user,
+    profile,
+    profileLoading,
+    profileMissing,
+    profileError,
+    isGuest,
+    isConfigured,
+    isEmailVerified,
+    signIn,
+    signUp,
+    signOut,
+    refreshProfile,
+    updateProfile,
+  } = useAuth();
   const { places, savedIds, visits } = useFoodTrail();
 
   // Auth UI state
@@ -32,20 +66,7 @@ export default function ProfileScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [authFeedback, setAuthFeedback] = useState<{ isError: boolean; text: string } | null>(null);
 
-  // User display metadata
-  const userInitials = useMemo(() => {
-    if (!user) return 'FT';
-    const name = user.user_metadata?.full_name || user.user_metadata?.display_name;
-    if (name && typeof name === 'string' && name.trim()) {
-      const parts = name.trim().split(/\s+/);
-      if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-      return name.trim().substring(0, 2).toUpperCase();
-    }
-    if (user.email) return user.email.substring(0, 2).toUpperCase();
-    return 'FT';
-  }, [user]);
-
-  const userDisplayName = useMemo(() => {
+  const fallbackDisplayName = useMemo(() => {
     if (!user) return 'FoodTrail Explorer';
     return (
       user.user_metadata?.full_name ||
@@ -54,6 +75,25 @@ export default function ProfileScreen() {
       'FoodTrail Explorer'
     );
   }, [user]);
+
+  const userDisplayName = useMemo(() => {
+    if (!user) return 'FoodTrail Explorer';
+    return profile?.displayName?.trim() || fallbackDisplayName;
+  }, [user, profile, fallbackDisplayName]);
+
+  const userHomeCity = useMemo(() => {
+    if (!user) return 'Delhi NCR';
+    return profile?.homeCity?.trim() || 'Delhi NCR';
+  }, [user, profile]);
+
+  const userInitials = useMemo(() => {
+    if (!user) return 'FT';
+    return getInitials(userDisplayName, user.email);
+  }, [user, userDisplayName]);
+
+  const memberSince = useMemo(() => {
+    return formatMemberSince(profile?.createdAt ?? user?.created_at ?? null);
+  }, [profile?.createdAt, user?.created_at]);
 
   const handleAuthSubmit = async () => {
     setAuthFeedback(null);
@@ -185,20 +225,37 @@ export default function ProfileScreen() {
     <Screen contentStyle={styles.scrollContent}>
         {/* User Identity Header */}
         <View style={styles.header}>
-          <View style={styles.avatarLarge}>
-            <Text style={styles.avatarText}>{userInitials}</Text>
-          </View>
+          {user && profile?.avatarUrl ? (
+            <Image source={{ uri: profile.avatarUrl }} style={styles.avatarImage} resizeMode="cover" />
+          ) : (
+            <View style={styles.avatarLarge}>
+              <Text style={styles.avatarText}>{userInitials}</Text>
+            </View>
+          )}
           <View style={styles.headerInfo}>
             <Text style={styles.userName} numberOfLines={1}>
               {userDisplayName}
             </Text>
             <Text style={styles.userHandle} numberOfLines={1}>
-              {user ? user.email : 'Delhi NCR Dining Journal'}
+              {user ? `${userHomeCity} · ${user.email}` : 'Delhi NCR Dining Journal'}
             </Text>
             {user ? (
-              <View style={styles.authBadge}>
-                <Ionicons name="cloud-done-outline" size={11} color={colors.accent} />
-                <Text style={styles.authBadgeText}>AUTHENTICATED · CLOUD BACKED</Text>
+              <View style={styles.badgeRow}>
+                <View style={styles.authBadge}>
+                  <Ionicons name="cloud-done-outline" size={11} color={colors.accent} />
+                  <Text style={styles.authBadgeText}>CLOUD CONNECTED</Text>
+                </View>
+                {isEmailVerified ? (
+                  <View style={styles.verifiedEmailBadge}>
+                    <Ionicons name="checkmark-circle" size={11} color={colors.accent} />
+                    <Text style={styles.authBadgeText}>EMAIL VERIFIED</Text>
+                  </View>
+                ) : (
+                  <View style={styles.unverifiedEmailBadge}>
+                    <Ionicons name="mail-unread-outline" size={11} color={colors.orange} />
+                    <Text style={styles.unverifiedEmailText}>EMAIL UNVERIFIED</Text>
+                  </View>
+                )}
               </View>
             ) : (
               <View style={styles.guestBadge}>
@@ -218,6 +275,24 @@ export default function ProfileScreen() {
             </Pressable>
           ) : null}
         </View>
+
+        {/* Authenticated Cloud Profile Details & Editing */}
+        {user ? (
+          <AuthenticatedProfileCard
+            key={user.id}
+            userEmail={user.email ?? ''}
+            isEmailVerified={isEmailVerified}
+            profile={profile}
+            fallbackDisplayName={userDisplayName}
+            fallbackHomeCity={userHomeCity}
+            memberSince={memberSince}
+            loading={profileLoading}
+            missing={profileMissing}
+            error={profileError}
+            onRefresh={refreshProfile}
+            onSave={updateProfile}
+          />
+        ) : null}
 
         {/* Guest Authentication Card (Sign In / Sign Up) */}
         {isGuest && isConfigured ? (
@@ -536,6 +611,219 @@ function StatBox({ label, value, highlight }: { label: string; value: string; hi
   );
 }
 
+interface AuthenticatedProfileCardProps {
+  userEmail: string;
+  isEmailVerified: boolean;
+  profile: UserProfile | null;
+  fallbackDisplayName: string;
+  fallbackHomeCity: string;
+  memberSince: string | null;
+  loading: boolean;
+  missing: boolean;
+  error: string | null;
+  onRefresh: () => Promise<void>;
+  onSave: (input: { displayName: string; homeCity: string }) => Promise<{
+    success: boolean;
+    profile?: UserProfile;
+    error?: string;
+  }>;
+}
+
+function AuthenticatedProfileCard({
+  userEmail,
+  isEmailVerified,
+  profile,
+  fallbackDisplayName,
+  fallbackHomeCity,
+  memberSince,
+  loading,
+  missing,
+  error,
+  onRefresh,
+  onSave,
+}: AuthenticatedProfileCardProps) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftName, setDraftName] = useState(fallbackDisplayName);
+  const [draftCity, setDraftCity] = useState(fallbackHomeCity);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ isError: boolean; text: string } | null>(null);
+
+  const openEditMode = () => {
+    setDraftName(profile?.displayName || fallbackDisplayName);
+    setDraftCity(profile?.homeCity || fallbackHomeCity);
+    setFeedback(null);
+    setIsEditing(true);
+  };
+
+  const cancelEditMode = () => {
+    setIsEditing(false);
+    setFeedback(null);
+  };
+
+  const handleSave = async () => {
+    setFeedback(null);
+    setSaving(true);
+    const res = await onSave({ displayName: draftName, homeCity: draftCity });
+    setSaving(false);
+
+    if (res.success) {
+      setIsEditing(false);
+      setFeedback({ isError: false, text: 'Profile updated and saved to Supabase.' });
+    } else {
+      // Preserve unsaved draftName & draftCity on failure so user can edit or retry
+      setFeedback({
+        isError: true,
+        text: res.error || 'Could not save profile changes. Please try again.',
+      });
+    }
+  };
+
+  return (
+    <View style={styles.profileCard}>
+      <View style={styles.profileCardHeader}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.statsTitle}>ACCOUNT PROFILE</Text>
+          {memberSince ? <Text style={styles.memberSinceText}>Member since {memberSince}</Text> : null}
+        </View>
+
+        {loading ? (
+          <ActivityIndicator size="small" color={colors.accent} />
+        ) : !isEditing && !missing ? (
+          <Pressable
+            style={({ pressed }) => [styles.editProfileBtn, pressed && { opacity: 0.75 }]}
+            onPress={openEditMode}
+            accessibilityRole="button"
+            accessibilityLabel="Edit profile"
+          >
+            <Ionicons name="create-outline" size={14} color={colors.accent} />
+            <Text style={styles.editProfileBtnText}>Edit Profile</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {error ? (
+        <View style={[styles.feedbackBanner, styles.feedbackBannerError]}>
+          <Ionicons name="alert-circle-outline" size={16} color={colors.orange} />
+          <Text style={[styles.feedbackBannerText, styles.feedbackBannerTextError]}>{error}</Text>
+          <Pressable onPress={onRefresh} hitSlop={8}>
+            <Text style={styles.retryLinkText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {missing && !error ? (
+        <View style={[styles.feedbackBanner, styles.feedbackBannerSuccess]}>
+          <Ionicons name="information-circle-outline" size={16} color={colors.accent} />
+          <Text style={[styles.feedbackBannerText, styles.feedbackBannerTextSuccess]}>
+            Profile record not yet provisioned in cloud; showing session defaults.
+          </Text>
+          <Pressable onPress={onRefresh} hitSlop={8}>
+            <Text style={styles.retryLinkText}>Refresh</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {feedback ? (
+        <View
+          style={[
+            styles.feedbackBanner,
+            feedback.isError ? styles.feedbackBannerError : styles.feedbackBannerSuccess,
+          ]}
+        >
+          <Ionicons
+            name={feedback.isError ? 'alert-circle-outline' : 'checkmark-circle-outline'}
+            size={16}
+            color={feedback.isError ? colors.orange : colors.accent}
+          />
+          <Text
+            style={[
+              styles.feedbackBannerText,
+              feedback.isError ? styles.feedbackBannerTextError : styles.feedbackBannerTextSuccess,
+            ]}
+          >
+            {feedback.text}
+          </Text>
+        </View>
+      ) : null}
+
+      {isEditing ? (
+        <View style={styles.profileEditForm}>
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>DISPLAY NAME</Text>
+            <TextInput
+              style={styles.textInput}
+              value={draftName}
+              onChangeText={setDraftName}
+              placeholder="Your name or explorer handle"
+              placeholderTextColor={colors.muted}
+              autoCapitalize="words"
+              editable={!saving}
+            />
+          </View>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>HOME CITY</Text>
+            <TextInput
+              style={styles.textInput}
+              value={draftCity}
+              onChangeText={setDraftCity}
+              placeholder="e.g. Delhi NCR, Mumbai, Bengaluru"
+              placeholderTextColor={colors.muted}
+              autoCapitalize="words"
+              editable={!saving}
+            />
+          </View>
+
+          <View style={styles.profileEditActions}>
+            <Pressable
+              style={({ pressed }) => [styles.cancelEditBtn, pressed && { opacity: 0.7 }]}
+              onPress={cancelEditMode}
+              disabled={saving}
+            >
+              <Text style={styles.cancelEditText}>Cancel</Text>
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.saveEditBtn,
+                saving && styles.authSubmitButtonDisabled,
+                pressed && !saving && { opacity: 0.9 },
+              ]}
+              onPress={handleSave}
+              disabled={saving}
+            >
+              {saving ? (
+                <ActivityIndicator size="small" color={colors.white} />
+              ) : (
+                <Text style={styles.saveEditText}>Save Changes</Text>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.profileDetailsGrid}>
+          <View style={styles.profileDetailRow}>
+            <Text style={styles.profileDetailLabel}>DISPLAY NAME</Text>
+            <Text style={styles.profileDetailValue}>{profile?.displayName || fallbackDisplayName}</Text>
+          </View>
+          <View style={styles.profileDetailDivider} />
+          <View style={styles.profileDetailRow}>
+            <Text style={styles.profileDetailLabel}>HOME CITY</Text>
+            <Text style={styles.profileDetailValue}>{profile?.homeCity || fallbackHomeCity}</Text>
+          </View>
+          <View style={styles.profileDetailDivider} />
+          <View style={styles.profileDetailRow}>
+            <Text style={styles.profileDetailLabel}>EMAIL ADDRESS</Text>
+            <Text style={styles.profileDetailValue} numberOfLines={1}>
+              {userEmail || '—'} · {isEmailVerified ? 'Verified' : 'Pending verification'}
+            </Text>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: 32,
@@ -563,6 +851,14 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 3,
   },
+  avatarImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 2,
+    borderColor: colors.surface,
+  },
   avatarText: {
     color: colors.white,
     fontSize: 22,
@@ -582,6 +878,12 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 12,
     fontWeight: '600',
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
   },
   guestBadge: {
     alignSelf: 'flex-start',
@@ -606,13 +908,141 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radius.pill,
-    marginTop: 2,
+  },
+  verifiedEmailBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.accentSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  unverifiedEmailBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FDF0EC',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  unverifiedEmailText: {
+    color: colors.orange,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.6,
   },
   authBadgeText: {
     color: colors.accent,
     fontSize: 9,
     fontWeight: '800',
     letterSpacing: 0.6,
+  },
+  profileCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 18,
+    gap: 12,
+  },
+  profileCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  memberSinceText: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  editProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.accentSoft,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  editProfileBtnText: {
+    color: colors.accent,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  retryLinkText: {
+    color: colors.accent,
+    fontSize: 11,
+    fontWeight: '800',
+    textDecorationLine: 'underline',
+  },
+  profileDetailsGrid: {
+    backgroundColor: colors.background,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 12,
+  },
+  profileDetailRow: {
+    paddingVertical: 10,
+    gap: 3,
+  },
+  profileDetailDivider: {
+    height: 1,
+    backgroundColor: colors.border,
+  },
+  profileDetailLabel: {
+    color: colors.muted,
+    fontSize: 8,
+    fontWeight: '900',
+    letterSpacing: 1.1,
+  },
+  profileDetailValue: {
+    color: colors.ink,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  profileEditForm: {
+    gap: 12,
+  },
+  profileEditActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 2,
+  },
+  cancelEditBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelEditText: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  saveEditBtn: {
+    flex: 1,
+    backgroundColor: colors.accent,
+    paddingVertical: 11,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveEditText: {
+    color: colors.white,
+    fontSize: 13,
+    fontWeight: '800',
   },
   signOutPill: {
     flexDirection: 'row',

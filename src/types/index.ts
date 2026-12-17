@@ -33,3 +33,12 @@ export type Visit = {
   createdAt: string;
   updatedAt?: string;
 };
+
+export type UserProfile = {
+  id: string;
+  displayName: string;
+  avatarUrl: string | null;
+  homeCity: string;
+  createdAt: string;
+  updatedAt: string;
+};
