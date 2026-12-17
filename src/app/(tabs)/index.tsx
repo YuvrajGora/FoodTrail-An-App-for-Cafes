@@ -271,16 +271,13 @@ export default function HomeScreen() {
       {/* 6. Bucket List Preview Section */}
       <View style={styles.bucketPreviewSection}>
         <View style={styles.sectionHeaderRow}>
-          <SectionTitle
-            title="Your Bucket List"
-            action={savedIds.length > 0 ? `VIEW ALL (${savedIds.length})` : undefined}
-          />
+          <SectionTitle title="Your Bucket List" />
           {savedIds.length > 0 ? (
             <Pressable
               onPress={() => router.push('/(tabs)/bucket')}
               style={({ pressed }) => [{ paddingVertical: 4 }, pressed && { opacity: 0.7 }]}
             >
-              <Text style={styles.sectionActionText}>Open List →</Text>
+              <Text style={styles.sectionActionText}>Open List ({savedIds.length}) →</Text>
             </Pressable>
           ) : null}
         </View>
@@ -474,13 +471,13 @@ const styles = StyleSheet.create({
   },
   heroBox: {
     backgroundColor: colors.ink,
-    borderRadius: radius.lg,
-    padding: 22,
-    gap: 16,
+    borderRadius: 22,
+    padding: 18,
+    gap: 12,
     overflow: 'hidden',
   },
   heroHeader: {
-    gap: 8,
+    gap: 6,
   },
   heroEyebrow: {
     color: '#B8C7BE',
@@ -490,24 +487,24 @@ const styles = StyleSheet.create({
   },
   heroTitle: {
     color: colors.white,
-    fontSize: 32,
-    lineHeight: 36,
+    fontSize: 27,
+    lineHeight: 31,
     fontWeight: '900',
-    letterSpacing: -1,
+    letterSpacing: -0.8,
   },
   heroCopy: {
     color: '#D0D8D2',
-    fontSize: 13,
-    lineHeight: 19,
-    maxWidth: 280,
+    fontSize: 12.5,
+    lineHeight: 18,
+    maxWidth: 290,
   },
   heroStats: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderRadius: radius.md,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
   },
   heroStatItem: {
     flex: 1,
@@ -516,12 +513,12 @@ const styles = StyleSheet.create({
   },
   heroStatDivider: {
     width: 1,
-    height: 28,
+    height: 26,
     backgroundColor: 'rgba(255, 255, 255, 0.15)',
   },
   heroStatValue: {
     color: colors.white,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '900',
   },
   heroStatLabel: {
@@ -533,7 +530,8 @@ const styles = StyleSheet.create({
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-end',
+    alignItems: 'center',
+    gap: 12,
     marginTop: 4,
   },
   sectionActionText: {

@@ -182,8 +182,7 @@ export default function ProfileScreen() {
   const verifiedCount = places.filter((p) => p.verificationStatus === 'Verified').length;
 
   return (
-    <Screen>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <Screen contentStyle={styles.scrollContent}>
         {/* User Identity Header */}
         <View style={styles.header}>
           <View style={styles.avatarLarge}>
@@ -524,7 +523,6 @@ export default function ProfileScreen() {
             All visit journals, spend tracking, and bucket list bookmarks are stored securely on this device (partitioned via AsyncStorage) with persistent Supabase session management. Account switching guarantees full local isolation.
           </Text>
         </View>
-      </ScrollView>
     </Screen>
   );
 }
@@ -540,14 +538,15 @@ function StatBox({ label, value, highlight }: { label: string; value: string; hi
 
 const styles = StyleSheet.create({
   scrollContent: {
-    paddingBottom: 48,
-    gap: 18,
+    paddingBottom: 32,
+    gap: 16,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
-    paddingVertical: 10,
+    paddingTop: 4,
+    paddingBottom: 8,
   },
   avatarLarge: {
     width: 64,

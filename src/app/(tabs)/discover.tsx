@@ -2,12 +2,12 @@ import React, { useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/SearchBar';
 import { PlaceCard } from '@/components/PlaceCard';
@@ -200,14 +200,14 @@ export default function DiscoverScreen() {
   const toVerifyCount = places.length - verifiedCount;
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
       <FlatList
         data={filteredPlaces}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+        ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
         ListHeaderComponent={
           <View style={styles.headerContainer}>
             {/* Title Section */}
@@ -259,7 +259,12 @@ export default function DiscoverScreen() {
             {/* Locality Filter Row */}
             <View style={styles.filterBlock}>
               <Text style={styles.filterBlockLabel}>REGION / LOCALITY</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.chipScrollView}
+                contentContainerStyle={styles.chipScroll}
+              >
                 {DELHI_LOCATIONS.map((loc) => {
                   const active = loc.id === selectedLocationId;
                   return (
@@ -286,7 +291,12 @@ export default function DiscoverScreen() {
             {/* Cuisine Filter Row */}
             <View style={styles.filterBlock}>
               <Text style={styles.filterBlockLabel}>CUISINE CATEGORY</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.chipScrollView}
+                contentContainerStyle={styles.chipScroll}
+              >
                 {CUISINES.map((c) => {
                   const active = c.id === selectedCuisineId;
                   return (
@@ -308,7 +318,12 @@ export default function DiscoverScreen() {
             {/* Budget Filter Row */}
             <View style={styles.filterBlock}>
               <Text style={styles.filterBlockLabel}>BUDGET RANGE (PER PERSON)</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.chipScrollView}
+                contentContainerStyle={styles.chipScroll}
+              >
                 {BUDGET_OPTIONS.map((b) => {
                   const active = b.id === budgetFilter;
                   return (
@@ -389,13 +404,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   listContent: {
+    flexGrow: 1,
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 40,
+    paddingBottom: 32,
   },
   headerContainer: {
-    gap: 16,
-    marginBottom: 16,
+    gap: 12,
+    marginBottom: 14,
   },
   titleSection: {
     gap: 4,
@@ -409,9 +425,9 @@ const styles = StyleSheet.create({
   },
   title: {
     color: colors.ink,
-    fontSize: 30,
+    fontSize: 28,
     fontWeight: '900',
-    letterSpacing: -1,
+    letterSpacing: -0.9,
   },
   subtitle: {
     color: colors.muted,
@@ -459,9 +475,12 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 1.3,
   },
+  chipScrollView: {
+    marginHorizontal: -20,
+  },
   chipScroll: {
     gap: 8,
-    paddingRight: 10,
+    paddingHorizontal: 20,
   },
   chip: {
     flexDirection: 'row',

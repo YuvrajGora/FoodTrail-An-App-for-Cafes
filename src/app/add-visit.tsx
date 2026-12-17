@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Screen } from '@/components/Screen';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFoodTrail } from '@/context/FoodTrailContext';
 import { getRestaurantImage } from '@/data/restaurantImages';
 import { colors, radius } from '@/theme/colors';
@@ -81,6 +81,7 @@ interface VisitFormProps {
 
 function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit }: VisitFormProps) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const isEditMode = Boolean(existingVisit);
 
   // Form states initialized directly from props (idiomatic React 19)
@@ -274,14 +275,17 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
   };
 
   return (
-    <Screen>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
       >
         <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, 20) + 28 },
+          ]}
           keyboardShouldPersistTaps="handled"
         >
           {/* Top Navigation */}
@@ -622,13 +626,19 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
-    </Screen>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
   scrollContent: {
-    paddingBottom: 48,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 32,
     gap: 16,
   },
   topNav: {

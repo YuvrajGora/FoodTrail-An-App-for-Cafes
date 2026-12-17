@@ -3,12 +3,12 @@ import {
   FlatList,
   Image,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/SearchBar';
@@ -131,6 +131,7 @@ export default function BucketScreen() {
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            style={styles.horizontalScrollView}
             contentContainerStyle={styles.horizontalScroll}
           >
             {DELHI_LOCATIONS.map((loc) => {
@@ -153,6 +154,7 @@ export default function BucketScreen() {
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            style={styles.horizontalScrollView}
             contentContainerStyle={styles.horizontalScroll}
           >
             {CUISINE_FILTERS.map((cuisine) => {
@@ -224,42 +226,46 @@ export default function BucketScreen() {
   const renderEmpty = () => {
     if (allSavedPlaces.length === 0) {
       return (
-        <View style={styles.emptyContainer}>
-          <View style={styles.emptyIconCircle}>
-            <Ionicons name="bookmark-outline" size={36} color={colors.orange} />
+        <View style={styles.emptyWrapper}>
+          <View style={styles.emptyContainer}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="bookmark-outline" size={36} color={colors.orange} />
+            </View>
+            <Text style={styles.emptyTitle}>Your Bucket List is empty</Text>
+            <Text style={styles.emptySubtitle}>
+              Save iconic Delhi NCR restaurants, hidden Old Delhi gems, and artisanal cafes while exploring the catalogue.
+            </Text>
+            <Pressable
+              style={({ pressed }) => [styles.exploreButton, pressed && { opacity: 0.85 }]}
+              onPress={() => router.push('/(tabs)/discover')}
+              android_ripple={{ color: 'rgba(255,255,255,0.2)' }}
+            >
+              <Ionicons name="compass-outline" size={18} color={colors.white} />
+              <Text style={styles.exploreButtonText}>Explore Discover Catalogue</Text>
+            </Pressable>
           </View>
-          <Text style={styles.emptyTitle}>Your Bucket List is empty</Text>
-          <Text style={styles.emptySubtitle}>
-            Save iconic Delhi NCR restaurants, hidden Old Delhi gems, and artisanal cafes while exploring the catalogue.
-          </Text>
-          <Pressable
-            style={({ pressed }) => [styles.exploreButton, pressed && { opacity: 0.85 }]}
-            onPress={() => router.push('/(tabs)/discover')}
-            android_ripple={{ color: 'rgba(255,255,255,0.2)' }}
-          >
-            <Ionicons name="compass-outline" size={18} color={colors.white} />
-            <Text style={styles.exploreButtonText}>Explore Discover Catalogue</Text>
-          </Pressable>
         </View>
       );
     }
 
     return (
-      <View style={styles.emptyContainer}>
-        <Ionicons name="search-outline" size={32} color={colors.muted} />
-        <Text style={styles.emptyTitle}>No matching saved places</Text>
-        <Text style={styles.emptySubtitle}>
-          Try adjusting your search query, area selection, or cuisine filters.
-        </Text>
-        <Pressable style={styles.resetButton} onPress={resetFilters}>
-          <Text style={styles.resetButtonText}>Reset All Filters</Text>
-        </Pressable>
+      <View style={styles.emptyWrapper}>
+        <View style={styles.emptyContainer}>
+          <Ionicons name="search-outline" size={32} color={colors.muted} />
+          <Text style={styles.emptyTitle}>No matching saved places</Text>
+          <Text style={styles.emptySubtitle}>
+            Try adjusting your search query, area selection, or cuisine filters.
+          </Text>
+          <Pressable style={styles.resetButton} onPress={resetFilters}>
+            <Text style={styles.resetButtonText}>Reset All Filters</Text>
+          </Pressable>
+        </View>
       </View>
     );
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
       <FlatList
         data={displayedPlaces}
         keyExtractor={(item) => item.id}
@@ -359,16 +365,19 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   listContent: {
-    padding: 20,
-    paddingBottom: 48,
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 32,
     gap: 14,
   },
   headerContainer: {
-    gap: 16,
-    marginBottom: 6,
+    gap: 14,
+    marginBottom: 4,
   },
   titleSection: {
     gap: 4,
+    paddingTop: 4,
   },
   kicker: {
     color: colors.muted,
@@ -378,9 +387,9 @@ const styles = StyleSheet.create({
   },
   title: {
     color: colors.ink,
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: '900',
-    letterSpacing: -1,
+    letterSpacing: -0.9,
   },
   sub: {
     color: colors.muted,
@@ -391,8 +400,12 @@ const styles = StyleSheet.create({
   controlsSection: {
     gap: 12,
   },
+  horizontalScrollView: {
+    marginHorizontal: -20,
+  },
   horizontalScroll: {
     gap: 8,
+    paddingHorizontal: 20,
     paddingVertical: 2,
   },
   filterChip: {
@@ -583,15 +596,19 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  emptyWrapper: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingVertical: 16,
+  },
   emptyContainer: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.lg,
-    padding: 32,
+    padding: 28,
     alignItems: 'center',
     gap: 12,
-    marginTop: 20,
   },
   emptyIconCircle: {
     width: 64,

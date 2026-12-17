@@ -3,13 +3,13 @@ import {
   Image,
   Linking,
   Pressable,
-  SafeAreaView,
   ScrollView,
   Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useFoodTrail } from '@/context/FoodTrailContext';
@@ -19,6 +19,7 @@ import { getRestaurantImage } from '@/data/restaurantImages';
 export default function PlaceDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { places, savedIds, visits, toggleSaved } = useFoodTrail();
 
   const place = useMemo(() => places.find((p) => p.id === id), [places, id]);
@@ -34,7 +35,7 @@ export default function PlaceDetailScreen() {
 
   if (!place) {
     return (
-      <SafeAreaView style={styles.notFoundSafe}>
+      <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.notFoundSafe}>
         <View style={styles.notFoundCard}>
           <Ionicons name="alert-circle-outline" size={48} color={colors.orange} />
           <Text style={styles.notFoundTitle}>Restaurant Not Found</Text>
@@ -76,8 +77,14 @@ export default function PlaceDetailScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 28 },
+        ]}
+      >
         {/* 1. Hero Image with Floating Controls */}
         <View style={styles.heroContainer}>
           <Image source={{ uri: imageUrl }} style={styles.heroImage} resizeMode="cover" />
@@ -352,7 +359,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   scrollContent: {
-    paddingBottom: 48,
+    paddingBottom: 32,
   },
   heroContainer: {
     width: '100%',

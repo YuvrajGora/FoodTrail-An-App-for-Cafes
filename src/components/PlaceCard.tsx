@@ -138,16 +138,18 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-    gap: 3,
+    gap: 4,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   name: {
     color: colors.ink,
-    fontSize: 16,
+    fontSize: 15.5,
+    lineHeight: 20,
     fontWeight: '800',
     letterSpacing: -0.3,
     flex: 1,
@@ -158,12 +160,14 @@ const styles = StyleSheet.create({
   area: {
     color: colors.muted,
     fontSize: 12,
+    lineHeight: 16,
   },
   bottomRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 4,
+    gap: 10,
+    marginTop: 2,
   },
   category: {
     color: colors.muted,
@@ -175,9 +179,11 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: 11,
     fontWeight: '800',
+    flexShrink: 0,
   },
   budgetMuted: {
     color: colors.muted,
     fontSize: 10,
+    flexShrink: 0,
   },
 });
