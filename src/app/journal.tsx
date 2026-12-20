@@ -634,8 +634,10 @@ const styles = StyleSheet.create({
   },
   sortRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingTop: 4,
   },
   resultCount: {
@@ -825,8 +827,10 @@ const styles = StyleSheet.create({
   },
   cardFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     borderTopWidth: 1,
     borderTopColor: colors.border,
     paddingTop: 10,

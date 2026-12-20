@@ -452,10 +452,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
   },
   locationPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
     backgroundColor: colors.surface,
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -469,12 +471,13 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: 12,
     fontWeight: '800',
-    maxWidth: 220,
+    flexShrink: 1,
   },
   catalogueBadge: {
     color: colors.muted,
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 0,
   },
   categoriesSection: {
     marginHorizontal: -20,

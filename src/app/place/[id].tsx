@@ -464,6 +464,8 @@ const styles = StyleSheet.create({
   },
   specBox: {
     flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
     alignItems: 'center',
     gap: 3,
   },
@@ -477,11 +479,13 @@ const styles = StyleSheet.create({
     fontSize: 8,
     fontWeight: '900',
     letterSpacing: 1.2,
+    textAlign: 'center',
   },
   specValue: {
     color: colors.ink,
     fontSize: 12,
     fontWeight: '800',
+    textAlign: 'center',
   },
   specVerified: {
     color: colors.accent,

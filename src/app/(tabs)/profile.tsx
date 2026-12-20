@@ -454,18 +454,22 @@ export default function ProfileScreen() {
 
           <View style={styles.statsSubStrip}>
             <View style={styles.subStat}>
-              <Ionicons name="wallet-outline" size={15} color={colors.accent} />
-              <Text style={styles.subStatLabel}>Recorded Spend:</Text>
-              <Text style={styles.subStatValue}>₹{totalActualSpend.toLocaleString('en-IN')}</Text>
+              <Ionicons name="wallet-outline" size={15} color={colors.accent} style={styles.subStatIcon} />
+              <View style={styles.subStatContent}>
+                <Text style={styles.subStatLabel}>Recorded Spend</Text>
+                <Text style={styles.subStatValue}>₹{totalActualSpend.toLocaleString('en-IN')}</Text>
+              </View>
             </View>
 
             {mostVisitedCuisine ? (
               <View style={styles.subStat}>
-                <Ionicons name="flame-outline" size={15} color={colors.orange} />
-                <Text style={styles.subStatLabel}>Top Cuisine:</Text>
-                <Text style={styles.subStatValue}>
-                  {mostVisitedCuisine.cuisine.split('&')[0].trim()} ({mostVisitedCuisine.count})
-                </Text>
+                <Ionicons name="flame-outline" size={15} color={colors.orange} style={styles.subStatIcon} />
+                <View style={styles.subStatContent}>
+                  <Text style={styles.subStatLabel}>Top Cuisine</Text>
+                  <Text style={styles.subStatValue}>
+                    {mostVisitedCuisine.cuisine.split('&')[0].trim()} ({mostVisitedCuisine.count})
+                  </Text>
+                </View>
               </View>
             ) : null}
           </View>
@@ -528,7 +532,7 @@ export default function ProfileScreen() {
               <View style={styles.actionIconWrapper}>
                 <Ionicons name="create-outline" size={20} color={colors.accent} />
               </View>
-              <View>
+              <View style={styles.actionTextCol}>
                 <Text style={styles.actionTitle}>Log a Dining Visit</Text>
                 <Text style={styles.actionSub}>Record date, dishes, bill & rating</Text>
               </View>
@@ -545,7 +549,7 @@ export default function ProfileScreen() {
               <View style={styles.actionIconWrapper}>
                 <Ionicons name="book-outline" size={20} color={colors.accent} />
               </View>
-              <View>
+              <View style={styles.actionTextCol}>
                 <Text style={styles.actionTitle}>Dining Journal ({visits.length})</Text>
                 <Text style={styles.actionSub}>
                   {visitsSyncStatus.state === 'guest'
@@ -570,7 +574,7 @@ export default function ProfileScreen() {
               <View style={styles.actionIconWrapper}>
                 <Ionicons name="bookmark-outline" size={20} color={colors.orange} />
               </View>
-              <View>
+              <View style={styles.actionTextCol}>
                 <Text style={styles.actionTitle}>Saved Bucket List ({savedIds.length})</Text>
                 <Text style={styles.actionSub}>
                   {savedSyncStatus.state === 'guest'
@@ -595,7 +599,7 @@ export default function ProfileScreen() {
               <View style={styles.actionIconWrapper}>
                 <Ionicons name="compass-outline" size={20} color={colors.accent} />
               </View>
-              <View>
+              <View style={styles.actionTextCol}>
                 <Text style={styles.actionTitle}>Discover Catalogue ({places.length})</Text>
                 <Text style={styles.actionSub}>{verifiedCount} verified iconic Delhi NCR establishments</Text>
               </View>
@@ -621,7 +625,14 @@ export default function ProfileScreen() {
 function StatBox({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
   return (
     <View style={styles.stat}>
-      <Text style={[styles.statValue, highlight && styles.statValueHighlight]}>{value}</Text>
+      <Text
+        style={[styles.statValue, highlight && styles.statValueHighlight]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+      >
+        {value}
+      </Text>
       <Text style={styles.statLabel}>{label}</Text>
     </View>
   );
@@ -1259,6 +1270,8 @@ const styles = StyleSheet.create({
   },
   stat: {
     flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
     alignItems: 'center',
     gap: 4,
   },
@@ -1271,6 +1284,7 @@ const styles = StyleSheet.create({
     color: colors.ink,
     fontSize: 22,
     fontWeight: '900',
+    textAlign: 'center',
   },
   statValueHighlight: {
     color: colors.accent,
@@ -1279,33 +1293,51 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontSize: 8,
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0.7,
+    textAlign: 'center',
   },
   statsSubStrip: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
+    flexWrap: 'wrap',
+    alignItems: 'stretch',
     backgroundColor: colors.surfaceMuted,
     borderRadius: radius.sm,
-    padding: 10,
-    gap: 8,
+    padding: 12,
+    gap: 12,
     borderWidth: 1,
     borderColor: colors.border,
   },
   subStat: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 120,
+    minWidth: 120,
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  subStatIcon: {
+    marginTop: 2,
+    flexShrink: 0,
+  },
+  subStatContent: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   subStatLabel: {
     color: colors.muted,
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
   },
   subStatValue: {
     color: colors.ink,
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: '900',
+    flexShrink: 1,
   },
   favouritesSection: {
     gap: 12,
@@ -1394,6 +1426,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
     flex: 1,
+    minWidth: 0,
+  },
+  actionTextCol: {
+    flex: 1,
+    minWidth: 0,
   },
   actionIconWrapper: {
     width: 40,

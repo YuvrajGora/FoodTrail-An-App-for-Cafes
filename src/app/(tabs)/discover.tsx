@@ -343,12 +343,12 @@ export default function DiscoverScreen() {
 
             {/* Active Filters Summary Strip & Sorting */}
             <View style={styles.summaryRow}>
-              <View>
+              <View style={styles.summaryTextCol}>
                 <Text style={styles.resultsCountText}>
                   SHOWING {filteredPlaces.length} OF {places.length} VENUES
                 </Text>
                 {selectedLocationId !== 'all' || selectedCuisineId !== 'all' || budgetFilter !== 'all' ? (
-                  <Text style={styles.activeFiltersSub} numberOfLines={1}>
+                  <Text style={styles.activeFiltersSub} numberOfLines={2}>
                     {[
                       selectedLocationId !== 'all' ? selectedLocation.name : null,
                       selectedCuisineId !== 'all' ? selectedCuisine.label : null,
@@ -510,11 +510,17 @@ const styles = StyleSheet.create({
   },
   summaryRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
     paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: colors.border,
+  },
+  summaryTextCol: {
+    flex: 1,
+    minWidth: 140,
   },
   resultsCountText: {
     color: colors.muted,
@@ -527,7 +533,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     marginTop: 2,
-    maxWidth: 220,
+    flexShrink: 1,
   },
   resetButton: {
     flexDirection: 'row',
