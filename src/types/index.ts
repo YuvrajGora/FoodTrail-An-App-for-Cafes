@@ -17,6 +17,29 @@ export type Place = {
   notes: string;
 };
 
+export type VisitPhotoSyncStatus = 'local_only' | 'pending' | 'uploading' | 'synced' | 'failed';
+
+export type VisitPhoto = {
+  id: string;
+  clientId: string;
+  remoteId?: string | null;
+  visitClientId: string;
+  kind: 'local' | 'external' | 'remote';
+  localUri?: string | null;
+  externalUrl?: string | null;
+  storagePath?: string | null;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  caption?: string;
+  syncStatus: VisitPhotoSyncStatus;
+  lastError?: string | null;
+  deletedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type Visit = {
   id: string;
   clientId?: string;
@@ -32,6 +55,7 @@ export type Visit = {
   companions: string;
   notes: string;
   photos?: string[];
+  photoItems?: VisitPhoto[];
   createdAt: string;
   updatedAt?: string;
 };

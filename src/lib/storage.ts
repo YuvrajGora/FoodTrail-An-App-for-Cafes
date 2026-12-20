@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { Visit } from '../types';
+import type { Visit, VisitPhoto } from '../types';
+import { extractLegacyPhotosArray, normalizeVisitPhotoItems } from './visitPhotos';
 
 // SSR safety helper for web static rendering
 const isServerSide = Platform.OS === 'web' && typeof window === 'undefined';
@@ -53,6 +54,19 @@ export type VisitMetaRecord = {
 
 export type VisitsMetaMap = Record<string, VisitMetaRecord>;
 
+export type VisitPhotoDeletionTombstone = {
+  clientId: string;
+  remoteId: string | null;
+  visitClientId: string;
+  remoteVisitId: string | null;
+  storagePath: string | null;
+  deletedAt: string;
+  syncStatus: 'pending' | 'synced' | 'failed';
+  lastError?: string;
+};
+
+export type VisitPhotosMetaMap = Record<string, VisitPhotoDeletionTombstone>;
+
 export function getSavedPlacesKey(userId?: string | null): string {
   if (userId && typeof userId === 'string' && userId.trim()) {
     return `foodtrail:user:${userId.trim()}:saved-place-ids:v1`;
@@ -73,6 +87,10 @@ export function getVisitsKey(userId?: string | null): string {
 
 export function getVisitsMetaKey(userId: string): string {
   return `foodtrail:user:${userId.trim()}:visits-meta:v1`;
+}
+
+export function getVisitPhotosMetaKey(userId: string): string {
+  return `foodtrail:user:${userId.trim()}:visit-photos-meta:v1`;
 }
 
 export function getVisitClientId(visit: Pick<Visit, 'id' | 'clientId'>): string {
@@ -160,10 +178,36 @@ function isValidVisit(item: unknown): item is Visit {
 
 function normalizeVisit(v: Visit): Visit {
   const clientId = getVisitClientId(v);
+  const updatedAt = v.updatedAt ?? v.createdAt ?? new Date().toISOString();
+  const hasPhotoData =
+    (Array.isArray(v.photos) && v.photos.length > 0) ||
+    (Array.isArray(v.photoItems) && v.photoItems.length > 0);
+
+  if (!hasPhotoData) {
+    return {
+      ...v,
+      clientId,
+      updatedAt,
+    };
+  }
+
+  const normalizedItems = normalizeVisitPhotoItems({
+    id: v.id,
+    clientId,
+    photos: v.photos,
+    photoItems: v.photoItems,
+    createdAt: v.createdAt,
+    updatedAt,
+  });
+  const activeItems = normalizedItems.filter((item) => !item.deletedAt);
+  const legacyPhotos = extractLegacyPhotosArray(activeItems);
+
   return {
     ...v,
     clientId,
-    updatedAt: v.updatedAt ?? v.createdAt ?? new Date().toISOString(),
+    updatedAt,
+    photoItems: activeItems.length > 0 ? activeItems : undefined,
+    photos: legacyPhotos.length > 0 ? legacyPhotos : undefined,
   };
 }
 
@@ -237,6 +281,71 @@ export async function setVisitsMeta(userId: string, meta: VisitsMetaMap): Promis
   await safeSetItem(getVisitsMetaKey(userId), JSON.stringify(meta));
 }
 
+function isValidVisitPhotoTombstone(item: unknown): item is VisitPhotoDeletionTombstone {
+  if (!item || typeof item !== 'object') return false;
+  const r = item as Record<string, unknown>;
+  return (
+    typeof r.clientId === 'string' &&
+    (r.remoteId === null || typeof r.remoteId === 'string') &&
+    typeof r.visitClientId === 'string' &&
+    (r.remoteVisitId === null || typeof r.remoteVisitId === 'string') &&
+    (r.storagePath === null || typeof r.storagePath === 'string') &&
+    typeof r.deletedAt === 'string' &&
+    (r.syncStatus === 'pending' || r.syncStatus === 'synced' || r.syncStatus === 'failed')
+  );
+}
+
+export async function getVisitPhotosMeta(userId: string): Promise<VisitPhotosMetaMap> {
+  if (!userId || !userId.trim()) return {};
+  try {
+    const raw = await safeGetItem(getVisitPhotosMetaKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+
+    const clean: VisitPhotosMetaMap = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isValidVisitPhotoTombstone(v)) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export async function setVisitPhotosMeta(userId: string, meta: VisitPhotosMetaMap): Promise<void> {
+  if (!userId || !userId.trim()) return;
+  await safeSetItem(getVisitPhotosMetaKey(userId), JSON.stringify(meta));
+}
+
+function prepareGuestVisitForUserPartition(v: Visit): Visit {
+  const normalized = normalizeVisit(v);
+  if (!normalized.photoItems || normalized.photoItems.length === 0) {
+    return { ...normalized, remoteId: null };
+  }
+
+  const sanitizedPhotos: VisitPhoto[] = normalized.photoItems.map((p) =>
+    p.kind === 'external'
+      ? { ...p, remoteId: null, storagePath: null, syncStatus: 'local_only' }
+      : {
+          ...p,
+          kind: 'local',
+          remoteId: null,
+          storagePath: null,
+          syncStatus: 'pending',
+          lastError: null,
+        }
+  );
+
+  return {
+    ...normalized,
+    remoteId: null,
+    photoItems: sanitizedPhotos,
+  };
+}
+
 /**
  * Initializes a new user partition upon first login on this device.
  * Copies existing guest bookmarks and visits into the new user partition
@@ -280,7 +389,7 @@ export async function initializeUserPartition(userId: string): Promise<void> {
     if (existingVisits === null) {
       const guestVisits = await getVisits(null);
       if (guestVisits.length > 0) {
-        const normalized = guestVisits.map(normalizeVisit);
+        const normalized = guestVisits.map(prepareGuestVisitForUserPartition);
         await safeSetItem(targetVisitsKey, JSON.stringify(normalized));
 
         const existingVisitsMeta = await safeGetItem(targetVisitsMetaKey);

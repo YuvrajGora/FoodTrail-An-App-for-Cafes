@@ -95,8 +95,9 @@ export function mapRemoteVisitToLocal(row: RemoteVisitRow, existingLocal?: Visit
     items: row.items ?? '',
     companions: row.companions ?? '',
     notes: row.notes ?? '',
-    // Preserve locally attached photo URLs until Phase 7 visit_photos upload is implemented
+    // Preserve local/synced photo metadata & external URLs; Phase 7 photo sync reconciles visit_photos
     photos: existingLocal?.photos,
+    photoItems: existingLocal?.photoItems,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

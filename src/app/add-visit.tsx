@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
-  Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -14,10 +15,21 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { VisitPhotoThumb } from '@/components/VisitPhotoThumb';
+import { useAuth } from '@/context/AuthContext';
 import { useFoodTrail } from '@/context/FoodTrailContext';
 import { getRestaurantImage } from '@/data/restaurantImages';
+import {
+  MAX_PHOTOS_PER_VISIT,
+  captureVisitPhotoWithCamera,
+  createExternalVisitPhoto,
+  extractLegacyPhotosArray,
+  normalizeVisitPhotoItems,
+  pickVisitPhotosFromLibrary,
+  recoverPendingVisitPhotos,
+} from '@/lib/visitPhotos';
 import { colors, radius } from '@/theme/colors';
-import type { Place, Visit } from '@/types';
+import type { Place, Visit, VisitPhoto } from '@/types';
 
 function getTodayString(daysAgo = 0): string {
   const d = new Date();
@@ -39,7 +51,7 @@ function getRatingDescriptor(score: number): string {
 
 export default function AddVisitScreen() {
   const params = useLocalSearchParams<{ placeId?: string; visitId?: string }>();
-  const { places, visits, addVisit, updateVisit } = useFoodTrail();
+  const { places, visits, addVisit, updateVisit, retryPhotosSync } = useFoodTrail();
 
   // Find existing visit or matched place
   const existingVisit = useMemo(() => {
@@ -67,6 +79,7 @@ export default function AddVisitScreen() {
       places={places}
       addVisit={addVisit}
       updateVisit={updateVisit}
+      retryPhotosSync={retryPhotosSync}
     />
   );
 }
@@ -77,12 +90,29 @@ interface VisitFormProps {
   places: Place[];
   addVisit: (v: Visit) => Promise<void>;
   updateVisit: (v: Visit) => Promise<void>;
+  retryPhotosSync: () => Promise<void>;
 }
 
-function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit }: VisitFormProps) {
+function VisitForm({
+  existingVisit,
+  matchedPlace,
+  places,
+  addVisit,
+  updateVisit,
+  retryPhotosSync,
+}: VisitFormProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const isAuthenticated = Boolean(user?.id);
   const isEditMode = Boolean(existingVisit);
+
+  const [draftVisitId] = useState<string>(
+    () =>
+      existingVisit?.clientId ??
+      existingVisit?.id ??
+      `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+  );
 
   // Form states initialized directly from props (idiomatic React 19)
   const [selectedPlaceId, setSelectedPlaceId] = useState<string>(
@@ -118,7 +148,30 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
   const [companions, setCompanions] = useState<string>(existingVisit?.companions ?? '');
   const [notes, setNotes] = useState<string>(existingVisit?.notes ?? '');
   const [photoUrlInput, setPhotoUrlInput] = useState<string>('');
-  const [photos, setPhotos] = useState<string[]>(existingVisit?.photos ?? []);
+  const [photoItems, setPhotoItems] = useState<VisitPhoto[]>(() =>
+    existingVisit ? normalizeVisitPhotoItems(existingVisit) : []
+  );
+  const [preparingPhotos, setPreparingPhotos] = useState(false);
+  const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
+  const [retryingUpload, setRetryingUpload] = useState(false);
+
+  // Recover Android MainActivity-killed picker selection if any
+  useEffect(() => {
+    let active = true;
+    void recoverPendingVisitPhotos({
+      visitClientId: draftVisitId,
+      isAuthenticated,
+    }).then((recovered) => {
+      if (!active || recovered.length === 0) return;
+      setPhotoItems((prev) => {
+        const remaining = Math.max(0, MAX_PHOTOS_PER_VISIT - prev.length);
+        return remaining > 0 ? [...prev, ...recovered.slice(0, remaining)] : prev;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [draftVisitId, isAuthenticated]);
 
   // Suggestions dropdown if typing name freeform
   const placeSuggestions = useMemo(() => {
@@ -150,7 +203,7 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
     setPersonalShare(String(share));
   };
 
-  // Helper: attach photo URL
+  // Helper: attach external photo URL (preserved as external, never uploaded to private bucket)
   const handleAddPhoto = () => {
     const trimmed = photoUrlInput.trim();
     if (!trimmed) return;
@@ -158,21 +211,120 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
       Alert.alert('Invalid URL', 'Please enter a valid web image URL starting with https://');
       return;
     }
-    setPhotos([...photos, trimmed]);
+    if (photoItems.length >= MAX_PHOTOS_PER_VISIT) {
+      Alert.alert('Photo Limit Reached', `You can attach up to ${MAX_PHOTOS_PER_VISIT} photos per visit.`);
+      return;
+    }
+    const alreadyAdded = photoItems.some(
+      (p) => p.externalUrl === trimmed || p.localUri === trimmed
+    );
+    if (!alreadyAdded) {
+      setPhotoItems((prev) => [...prev, createExternalVisitPhoto(trimmed, draftVisitId)]);
+    }
+    setPhotoFeedback(null);
     setPhotoUrlInput('');
   };
 
   const handleAttachCataloguePhoto = () => {
-    if (matchedPlace) {
-      const url = getRestaurantImage(matchedPlace);
-      if (!photos.includes(url)) {
-        setPhotos([...photos, url]);
+    if (!matchedPlace) return;
+    if (photoItems.length >= MAX_PHOTOS_PER_VISIT) {
+      Alert.alert('Photo Limit Reached', `You can attach up to ${MAX_PHOTOS_PER_VISIT} photos per visit.`);
+      return;
+    }
+    const url = getRestaurantImage(matchedPlace);
+    const alreadyAdded = photoItems.some((p) => p.externalUrl === url || p.localUri === url);
+    if (!alreadyAdded) {
+      setPhotoItems((prev) => [...prev, createExternalVisitPhoto(url, draftVisitId)]);
+    }
+    setPhotoFeedback(null);
+  };
+
+  const handlePermissionAlert = (title: string, message: string, canAskAgain?: boolean) => {
+    if (canAskAgain === false && Platform.OS !== 'web') {
+      Alert.alert(title, message, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+      ]);
+    } else {
+      Alert.alert(title, message);
+    }
+  };
+
+  const handlePickFromLibrary = async () => {
+    const remainingSlots = MAX_PHOTOS_PER_VISIT - photoItems.length;
+    if (remainingSlots <= 0) {
+      Alert.alert('Photo Limit Reached', `You can attach up to ${MAX_PHOTOS_PER_VISIT} photos per visit.`);
+      return;
+    }
+
+    setPreparingPhotos(true);
+    setPhotoFeedback(null);
+    try {
+      const result = await pickVisitPhotosFromLibrary({
+        visitClientId: draftVisitId,
+        selectionLimit: remainingSlots,
+        isAuthenticated,
+      });
+
+      if (result.permissionDenied && result.errors[0]) {
+        handlePermissionAlert('Photo Access Needed', result.errors[0], result.canAskAgain);
+        return;
       }
+
+      if (result.photos.length > 0) {
+        setPhotoItems((prev) => [...prev, ...result.photos.slice(0, MAX_PHOTOS_PER_VISIT - prev.length)]);
+      }
+
+      if (result.errors.length > 0) {
+        setPhotoFeedback(result.errors[0]);
+      }
+    } finally {
+      setPreparingPhotos(false);
+    }
+  };
+
+  const handleCaptureFromCamera = async () => {
+    if (photoItems.length >= MAX_PHOTOS_PER_VISIT) {
+      Alert.alert('Photo Limit Reached', `You can attach up to ${MAX_PHOTOS_PER_VISIT} photos per visit.`);
+      return;
+    }
+
+    setPreparingPhotos(true);
+    setPhotoFeedback(null);
+    try {
+      const result = await captureVisitPhotoWithCamera({
+        visitClientId: draftVisitId,
+        isAuthenticated,
+      });
+
+      if (result.permissionDenied && result.errors[0]) {
+        handlePermissionAlert('Camera Access Needed', result.errors[0], result.canAskAgain);
+        return;
+      }
+
+      if (result.photos.length > 0) {
+        setPhotoItems((prev) => [...prev, ...result.photos.slice(0, MAX_PHOTOS_PER_VISIT - prev.length)]);
+      }
+
+      if (result.errors.length > 0) {
+        setPhotoFeedback(result.errors[0]);
+      }
+    } finally {
+      setPreparingPhotos(false);
     }
   };
 
   const handleRemovePhoto = (index: number) => {
-    setPhotos(photos.filter((_, i) => i !== index));
+    setPhotoItems((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleRetryPhotoUpload = async () => {
+    setRetryingUpload(true);
+    try {
+      await retryPhotosSync();
+    } finally {
+      setRetryingUpload(false);
+    }
   };
 
   const handleSave = async () => {
@@ -233,9 +385,32 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
       }
     }
 
+    if (preparingPhotos) {
+      Alert.alert('Preparing Photos', 'Please wait a moment while your selected photo finishes preparing.');
+      return;
+    }
+
+    const legacyPhotos = extractLegacyPhotosArray(photoItems);
+    const normalizedItems: VisitPhoto[] = photoItems.map((item) => {
+      const nextSyncStatus: VisitPhoto['syncStatus'] =
+        item.kind === 'external'
+          ? 'local_only'
+          : isAuthenticated
+            ? item.syncStatus === 'synced'
+              ? 'synced'
+              : 'pending'
+            : 'local_only';
+      return {
+        ...item,
+        visitClientId: draftVisitId,
+        syncStatus: nextSyncStatus,
+      };
+    });
+
     if (isEditMode && existingVisit) {
       const updated: Visit = {
         ...existingVisit,
+        clientId: existingVisit.clientId ?? draftVisitId,
         placeId: selectedPlaceId,
         placeName: trimmedName,
         visitDate: date,
@@ -246,7 +421,8 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
         items: items.trim(),
         companions: companions.trim(),
         notes: notes.trim(),
-        photos,
+        photos: legacyPhotos.length > 0 ? legacyPhotos : undefined,
+        photoItems: normalizedItems.length > 0 ? normalizedItems : undefined,
         updatedAt: new Date().toISOString(),
       };
       await updateVisit(updated);
@@ -254,11 +430,10 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
         { text: 'Done', onPress: () => router.replace('/journal') },
       ]);
     } else {
-      const generatedId = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const nowIso = new Date().toISOString();
       const newVisit: Visit = {
-        id: generatedId,
-        clientId: generatedId,
+        id: draftVisitId,
+        clientId: draftVisitId,
         remoteId: null,
         placeId: selectedPlaceId,
         placeName: trimmedName,
@@ -270,7 +445,8 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
         items: items.trim(),
         companions: companions.trim(),
         notes: notes.trim(),
-        photos,
+        photos: legacyPhotos.length > 0 ? legacyPhotos : undefined,
+        photoItems: normalizedItems.length > 0 ? normalizedItems : undefined,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -574,20 +750,81 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
           {/* Form Card 5: Optional Photos */}
           <View style={styles.sectionCard}>
             <View style={styles.sectionTitleRow}>
-              <Text style={styles.sectionTitle}>PHOTOS ({photos.length})</Text>
-              {matchedPlace && photos.length === 0 ? (
+              <Text style={styles.sectionTitle}>
+                PHOTOS ({photoItems.length}/{MAX_PHOTOS_PER_VISIT})
+              </Text>
+              {matchedPlace && photoItems.length === 0 ? (
                 <Pressable onPress={handleAttachCataloguePhoto}>
                   <Text style={styles.cataloguePhotoBtn}>+ Use Catalogue Photo</Text>
                 </Pressable>
               ) : null}
             </View>
 
+            <View style={styles.devicePhotoActions}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.devicePhotoBtn,
+                  (pressed || preparingPhotos) && { opacity: 0.78 },
+                ]}
+                onPress={handlePickFromLibrary}
+                disabled={preparingPhotos || photoItems.length >= MAX_PHOTOS_PER_VISIT}
+              >
+                <Ionicons name="images-outline" size={16} color={colors.accent} />
+                <Text style={styles.devicePhotoBtnText}>Choose Photos</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.devicePhotoBtn,
+                  (pressed || preparingPhotos) && { opacity: 0.78 },
+                ]}
+                onPress={handleCaptureFromCamera}
+                disabled={preparingPhotos || photoItems.length >= MAX_PHOTOS_PER_VISIT}
+              >
+                <Ionicons name="camera-outline" size={16} color={colors.accent} />
+                <Text style={styles.devicePhotoBtnText}>Take Photo</Text>
+              </Pressable>
+            </View>
+
+            {preparingPhotos ? (
+              <View style={styles.photoStatusBanner}>
+                <ActivityIndicator size="small" color={colors.accent} />
+                <Text style={styles.photoStatusText}>Preparing & compressing photo...</Text>
+              </View>
+            ) : null}
+
+            {photoFeedback ? (
+              <View style={styles.photoErrorBanner}>
+                <Ionicons name="alert-circle-outline" size={15} color={colors.orange} />
+                <Text style={styles.photoErrorText}>{photoFeedback}</Text>
+              </View>
+            ) : null}
+
+            {isEditMode && photoItems.some((p) => p.kind === 'local' && p.syncStatus === 'failed') ? (
+              <View style={styles.photoRetryBanner}>
+                <Ionicons name="cloud-offline-outline" size={15} color={colors.orange} />
+                <Text style={styles.photoErrorText}>
+                  {photoItems.find((p) => p.syncStatus === 'failed')?.lastError ||
+                    'One or more photos failed to upload.'}
+                </Text>
+                <Pressable
+                  style={styles.photoRetryBtn}
+                  onPress={handleRetryPhotoUpload}
+                  disabled={retryingUpload}
+                >
+                  <Text style={styles.photoRetryBtnText}>
+                    {retryingUpload ? 'Retrying...' : 'Retry'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             <View style={styles.photoInputRow}>
               <TextInput
                 style={[styles.input, { flex: 1 }]}
                 value={photoUrlInput}
                 onChangeText={setPhotoUrlInput}
-                placeholder="Paste image URL (https://...)"
+                placeholder="Or paste image URL (https://...)"
                 placeholderTextColor={colors.muted}
                 autoCapitalize="none"
               />
@@ -600,22 +837,69 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
               </Pressable>
             </View>
 
-            {photos.length > 0 ? (
+            {photoItems.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoList}>
-                {photos.map((uri, idx) => (
-                  <View key={idx} style={styles.photoWrapper}>
-                    <Image source={{ uri }} style={styles.photoThumb} resizeMode="cover" />
-                    <Pressable
-                      style={styles.photoDeleteBtn}
-                      onPress={() => handleRemovePhoto(idx)}
-                      hitSlop={6}
-                    >
-                      <Ionicons name="close" size={12} color={colors.white} />
-                    </Pressable>
-                  </View>
-                ))}
+                {photoItems.map((item, idx) => {
+                  const statusLabel =
+                    item.kind === 'external'
+                      ? 'URL'
+                      : !isAuthenticated
+                        ? 'Local'
+                        : item.syncStatus === 'synced'
+                          ? 'Cloud'
+                          : item.syncStatus === 'failed'
+                            ? 'Failed'
+                            : 'Pending';
+                  const isFailed = item.syncStatus === 'failed';
+                  const isCloud = item.syncStatus === 'synced';
+                  return (
+                    <View key={item.clientId} style={styles.photoItemCol}>
+                      <View style={styles.photoWrapper}>
+                        <VisitPhotoThumb photo={item} imageStyle={styles.photoThumb} compactFallback />
+                        <Pressable
+                          style={styles.photoDeleteBtn}
+                          onPress={() => handleRemovePhoto(idx)}
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel="Remove photo"
+                        >
+                          <Ionicons name="close" size={12} color={colors.white} />
+                        </Pressable>
+                      </View>
+                      <View
+                        style={[
+                          styles.photoBadge,
+                          isFailed
+                            ? styles.photoBadgeFailed
+                            : isCloud
+                              ? styles.photoBadgeSynced
+                              : styles.photoBadgeNeutral,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.photoBadgeText,
+                            isFailed
+                              ? styles.photoBadgeTextFailed
+                              : isCloud
+                                ? styles.photoBadgeTextSynced
+                                : styles.photoBadgeTextNeutral,
+                          ]}
+                        >
+                          {statusLabel}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })}
               </ScrollView>
             ) : null}
+
+            <Text style={styles.helperText}>
+              {isAuthenticated
+                ? 'Device photos are compressed and synced privately to your encrypted FoodTrail bucket.'
+                : 'Device photos stay saved locally on your phone until you sign in.'}
+            </Text>
           </View>
 
           {/* Submit Action Button */}
@@ -868,6 +1152,84 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
   },
+  devicePhotoActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  devicePhotoBtn: {
+    flex: 1,
+    minWidth: 130,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.accentSoft,
+    borderWidth: 1,
+    borderColor: '#C9DED4',
+    borderRadius: radius.sm,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+  },
+  devicePhotoBtnText: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  photoStatusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: radius.sm,
+  },
+  photoStatusText: {
+    color: colors.ink,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  photoErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FDF0EC',
+    borderWidth: 1,
+    borderColor: '#F5C8BA',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: radius.sm,
+  },
+  photoRetryBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FDF0EC',
+    borderWidth: 1,
+    borderColor: '#F5C8BA',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: radius.sm,
+  },
+  photoErrorText: {
+    flex: 1,
+    color: colors.orange,
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 16,
+  },
+  photoRetryBtn: {
+    backgroundColor: colors.orange,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+  },
+  photoRetryBtnText: {
+    color: colors.white,
+    fontSize: 10,
+    fontWeight: '800',
+  },
   photoInputRow: {
     flexDirection: 'row',
     gap: 8,
@@ -891,10 +1253,14 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingTop: 6,
   },
+  photoItemCol: {
+    alignItems: 'center',
+    gap: 4,
+  },
   photoWrapper: {
     position: 'relative',
-    width: 68,
-    height: 68,
+    width: 72,
+    height: 72,
     borderRadius: radius.sm,
     overflow: 'hidden',
     borderWidth: 1,
@@ -914,6 +1280,33 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.65)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  photoBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+  },
+  photoBadgeSynced: {
+    backgroundColor: colors.accentSoft,
+  },
+  photoBadgeFailed: {
+    backgroundColor: '#FDF0EC',
+  },
+  photoBadgeNeutral: {
+    backgroundColor: colors.surfaceMuted,
+  },
+  photoBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  photoBadgeTextSynced: {
+    color: colors.accent,
+  },
+  photoBadgeTextFailed: {
+    color: colors.orange,
+  },
+  photoBadgeTextNeutral: {
+    color: colors.muted,
   },
   submitBtn: {
     flexDirection: 'row',

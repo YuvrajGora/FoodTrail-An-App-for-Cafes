@@ -14,13 +14,16 @@ import {
   getSavedPlaceIds,
   getSavedPlacesMeta,
   getVisitClientId,
+  getVisitPhotosMeta,
   getVisits,
   getVisitsMeta,
   setSavedPlaceIds,
   setSavedPlacesMeta,
+  setVisitPhotosMeta,
   setVisits,
   setVisitsMeta,
   type SavedPlacesMetaMap,
+  type VisitPhotosMetaMap,
   type VisitsMetaMap,
 } from '../lib/storage';
 import {
@@ -35,6 +38,12 @@ import {
   syncVisitsForUser,
   type VisitsSyncSummary,
 } from '../lib/visitsSync';
+import {
+  clearSignedPhotoUrlCache,
+  computeVisitPhotosSyncSummary,
+  syncVisitPhotosForUser,
+  type VisitPhotosSyncSummary,
+} from '../lib/visitPhotosSync';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 
@@ -46,12 +55,14 @@ type FoodTrailContextValue = {
   visits: Visit[];
   visitsMeta: VisitsMetaMap;
   visitsSyncStatus: VisitsSyncSummary;
+  photosSyncStatus: VisitPhotosSyncSummary;
   ready: boolean;
   toggleSaved: (placeId: string) => Promise<void>;
   removeSaved: (placeId: string) => Promise<void>;
   isSaved: (placeId: string) => boolean;
   retrySavedSync: () => Promise<void>;
   retryVisitsSync: () => Promise<void>;
+  retryPhotosSync: () => Promise<void>;
   addVisit: (visit: Visit) => Promise<void>;
   updateVisit: (visit: Visit) => Promise<void>;
   deleteVisit: (visitId: string) => Promise<void>;
@@ -73,9 +84,13 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
 
   const [visits, setVisitsState] = useState<Visit[]>([]);
   const [visitsMeta, setVisitsMetaState] = useState<VisitsMetaMap>({});
+  const [visitPhotosMeta, setVisitPhotosMetaState] = useState<VisitPhotosMetaMap>({});
   const [isSyncingVisits, setIsSyncingVisits] = useState(false);
   const [lastVisitsSyncedAt, setLastVisitsSyncedAt] = useState<string | null>(null);
   const [lastVisitsSyncError, setLastVisitsSyncError] = useState<string | null>(null);
+  const [isSyncingPhotos, setIsSyncingPhotos] = useState(false);
+  const [lastPhotosSyncedAt, setLastPhotosSyncedAt] = useState<string | null>(null);
+  const [lastPhotosSyncError, setLastPhotosSyncError] = useState<string | null>(null);
 
   const [ready, setReady] = useState(false);
 
@@ -85,10 +100,12 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
   const savedMetaRef = useRef<SavedPlacesMetaMap>({});
   const visitsRef = useRef<Visit[]>([]);
   const visitsMetaRef = useRef<VisitsMetaMap>({});
+  const visitPhotosMetaRef = useRef<VisitPhotosMetaMap>({});
   const mutationSeqRef = useRef<number>(0);
   const visitMutationSeqRef = useRef<number>(0);
   const syncInFlightRef = useRef<boolean>(false);
   const visitsSyncInFlightRef = useRef<boolean>(false);
+  const photosSyncInFlightRef = useRef<boolean>(false);
 
   const runSavedSync = useCallback(async (targetUserId: string) => {
     if (!targetUserId || !isSupabaseConfigured || syncInFlightRef.current) return;
@@ -133,6 +150,48 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const runVisitPhotosSync = useCallback(async (targetUserId: string) => {
+    if (!targetUserId || !isSupabaseConfigured || photosSyncInFlightRef.current) return;
+    if (activeUserIdRef.current !== targetUserId) return;
+
+    photosSyncInFlightRef.current = true;
+    setIsSyncingPhotos(true);
+    setLastPhotosSyncError(null);
+
+    try {
+      while (activeUserIdRef.current === targetUserId) {
+        const startSeq = visitMutationSeqRef.current;
+        const result = await syncVisitPhotosForUser(targetUserId, {
+          isStale: () => activeUserIdRef.current !== targetUserId || visitMutationSeqRef.current !== startSeq,
+        });
+
+        if (activeUserIdRef.current !== targetUserId) {
+          return;
+        }
+
+        if (result.stale) {
+          continue;
+        }
+
+        visitsRef.current = result.visits;
+        visitPhotosMetaRef.current = result.tombstones;
+        setVisitsState(result.visits);
+        setVisitPhotosMetaState(result.tombstones);
+
+        if (result.ok) {
+          setLastPhotosSyncedAt(result.syncedAt ?? new Date().toISOString());
+          setLastPhotosSyncError(null);
+        } else if (result.error) {
+          setLastPhotosSyncError(result.error);
+        }
+        return;
+      }
+    } finally {
+      photosSyncInFlightRef.current = false;
+      setIsSyncingPhotos(false);
+    }
+  }, []);
+
   const runVisitsSync = useCallback(async (targetUserId: string) => {
     if (!targetUserId || !isSupabaseConfigured || visitsSyncInFlightRef.current) return;
     if (activeUserIdRef.current !== targetUserId) return;
@@ -168,34 +227,42 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
         } else if (result.error) {
           setLastVisitsSyncError(result.error);
         }
+
+        // Sync visit_photos after parent visits confirm their remote UUIDs
+        if (activeUserIdRef.current === targetUserId) {
+          void runVisitPhotosSync(targetUserId);
+        }
         return;
       }
     } finally {
       visitsSyncInFlightRef.current = false;
       setIsSyncingVisits(false);
     }
-  }, []);
+  }, [runVisitPhotosSync]);
 
-  // Reload partitioned storage and trigger saved_places + visits sync whenever active user changes
+  // Reload partitioned storage and trigger saved_places + visits + photo sync whenever active user changes
   useEffect(() => {
     let active = true;
     activeUserIdRef.current = currentUserId;
     mutationSeqRef.current += 1;
     visitMutationSeqRef.current += 1;
+    clearSignedPhotoUrlCache();
 
     Promise.all([
       getSavedPlaceIds(currentUserId),
       currentUserId ? getSavedPlacesMeta(currentUserId) : Promise.resolve({} as SavedPlacesMetaMap),
       getVisits(currentUserId),
       currentUserId ? getVisitsMeta(currentUserId) : Promise.resolve({} as VisitsMetaMap),
+      currentUserId ? getVisitPhotosMeta(currentUserId) : Promise.resolve({} as VisitPhotosMetaMap),
     ])
-      .then(([saved, meta, recentVisits, vMeta]) => {
+      .then(([saved, meta, recentVisits, vMeta, pMeta]) => {
         if (!active || activeUserIdRef.current !== currentUserId) return;
 
         savedIdsRef.current = saved;
         savedMetaRef.current = meta;
         visitsRef.current = recentVisits;
         visitsMetaRef.current = vMeta;
+        visitPhotosMetaRef.current = pMeta;
 
         setSavedIds(saved);
         setSavedMeta(meta);
@@ -204,8 +271,11 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
 
         setVisitsState(recentVisits);
         setVisitsMetaState(vMeta);
+        setVisitPhotosMetaState(pMeta);
         setLastVisitsSyncedAt(null);
         setLastVisitsSyncError(null);
+        setLastPhotosSyncedAt(null);
+        setLastPhotosSyncError(null);
 
         setReady(true);
 
@@ -223,7 +293,7 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentUserId, authLoading, runSavedSync, runVisitsSync]);
 
-  // Retry pending/failed bookmarks and visits when the app returns to foreground
+  // Retry pending/failed bookmarks, visits, and visit photos when the app returns to foreground
   useEffect(() => {
     if (Platform.OS === 'web' || !currentUserId || !isSupabaseConfigured) return;
 
@@ -234,14 +304,21 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
           void runSavedSync(currentUserId);
         }
         const hasUnsyncedVisits = Object.values(visitsMetaRef.current).some((m) => m.syncStatus !== 'synced');
+        const hasUnsyncedPhotos =
+          visitsRef.current.some((v) =>
+            (v.photoItems ?? []).some((p) => p.kind === 'local' && p.syncStatus !== 'synced')
+          ) || Object.values(visitPhotosMetaRef.current).some((t) => t.syncStatus !== 'synced');
+
         if (hasUnsyncedVisits) {
           void runVisitsSync(currentUserId);
+        } else if (hasUnsyncedPhotos) {
+          void runVisitPhotosSync(currentUserId);
         }
       }
     });
 
     return () => subscription.remove();
-  }, [currentUserId, runSavedSync, runVisitsSync]);
+  }, [currentUserId, runSavedSync, runVisitsSync, runVisitPhotosSync]);
 
   const applyBookmarkChange = useCallback(
     async (placeId: string, shouldBeSaved: boolean) => {
@@ -343,6 +420,17 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     await runVisitsSync(uid);
   }, [runVisitsSync]);
 
+  const retryPhotosSync = useCallback(async () => {
+    const uid = activeUserIdRef.current;
+    if (!uid) return;
+    const hasPendingVisit = Object.values(visitsMetaRef.current).some((m) => m.syncStatus !== 'synced');
+    if (hasPendingVisit) {
+      await runVisitsSync(uid);
+    } else {
+      await runVisitPhotosSync(uid);
+    }
+  }, [runVisitsSync, runVisitPhotosSync]);
+
   const isSaved = useCallback(
     (placeId: string) => {
       return savedIds.includes(placeId);
@@ -390,11 +478,23 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
       if (syncResult.ok) {
         setLastVisitsSyncedAt(new Date().toISOString());
         setLastVisitsSyncError(null);
+
+        if (active && activeUserIdRef.current === targetUserId) {
+          const hasPhotosToUpload = (syncResult.syncedVisit?.photoItems ?? []).some(
+            (p) => p.kind === 'local' && p.syncStatus !== 'synced'
+          );
+          const hasPendingDeletions = Object.values(visitPhotosMetaRef.current).some(
+            (t) => t.syncStatus !== 'synced'
+          );
+          if (hasPhotosToUpload || hasPendingDeletions) {
+            void runVisitPhotosSync(targetUserId);
+          }
+        }
       } else if (syncResult.error) {
         setLastVisitsSyncError(syncResult.error);
       }
     },
-    []
+    [runVisitPhotosSync]
   );
 
   const addVisit = useCallback(
@@ -470,6 +570,34 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
 
       if (!targetUserId || !isSupabaseConfigured) {
         return;
+      }
+
+      // Record tombstones for any synced/remote photos removed while editing
+      const prevItems = existingVisit?.photoItems ?? [];
+      const nextClientIds = new Set((normalizedVisit.photoItems ?? []).map((p) => p.clientId));
+      const removedCloudPhotos = prevItems.filter(
+        (p) =>
+          p.kind !== 'external' &&
+          !nextClientIds.has(p.clientId) &&
+          (Boolean(p.remoteId) || Boolean(p.storagePath))
+      );
+
+      if (removedCloudPhotos.length > 0) {
+        const nextPhotoTombstones: VisitPhotosMetaMap = { ...visitPhotosMetaRef.current };
+        for (const removed of removedCloudPhotos) {
+          nextPhotoTombstones[removed.clientId] = {
+            clientId: removed.clientId,
+            remoteId: removed.remoteId ?? null,
+            visitClientId: clientId,
+            remoteVisitId: normalizedVisit.remoteId ?? null,
+            storagePath: removed.storagePath ?? null,
+            deletedAt: actionIso,
+            syncStatus: 'pending',
+          };
+        }
+        visitPhotosMetaRef.current = nextPhotoTombstones;
+        setVisitPhotosMetaState(nextPhotoTombstones);
+        await setVisitPhotosMeta(targetUserId, nextPhotoTombstones);
       }
 
       const pendingMeta: VisitsMetaMap = {
@@ -569,6 +697,19 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     [currentUserId, visitsMeta, isSyncingVisits, lastVisitsSyncedAt, lastVisitsSyncError]
   );
 
+  const photosSyncStatus = useMemo(
+    () =>
+      computeVisitPhotosSyncSummary(
+        currentUserId,
+        visits,
+        visitPhotosMeta,
+        isSyncingPhotos,
+        lastPhotosSyncedAt,
+        lastPhotosSyncError
+      ),
+    [currentUserId, visits, visitPhotosMeta, isSyncingPhotos, lastPhotosSyncedAt, lastPhotosSyncError]
+  );
+
   const value = useMemo(
     () => ({
       places: seedPlaces,
@@ -578,12 +719,14 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
       visits,
       visitsMeta,
       visitsSyncStatus,
+      photosSyncStatus,
       ready,
       toggleSaved,
       removeSaved,
       isSaved,
       retrySavedSync,
       retryVisitsSync,
+      retryPhotosSync,
       addVisit,
       updateVisit,
       deleteVisit,
@@ -595,12 +738,14 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
       visits,
       visitsMeta,
       visitsSyncStatus,
+      photosSyncStatus,
       ready,
       toggleSaved,
       removeSaved,
       isSaved,
       retrySavedSync,
       retryVisitsSync,
+      retryPhotosSync,
       addVisit,
       updateVisit,
       deleteVisit,

@@ -36,7 +36,15 @@
       "expo-sqlite",
       "expo-image",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "FoodTrail accesses your photo library so you can attach dining memories to your private visit journal.",
+          "cameraPermission": "FoodTrail uses your camera so you can capture dining memories for your private visit journal.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

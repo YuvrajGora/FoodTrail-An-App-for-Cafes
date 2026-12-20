@@ -3,6 +3,7 @@ import {
   Alert,
   FlatList,
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,11 +14,13 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/SearchBar';
+import { VisitPhotoThumb } from '@/components/VisitPhotoThumb';
 import { useFoodTrail } from '@/context/FoodTrailContext';
 import { getRestaurantImage } from '@/data/restaurantImages';
 import { getVisitClientId } from '@/lib/storage';
+import { normalizeVisitPhotoItems } from '@/lib/visitPhotos';
 import { colors, radius } from '@/theme/colors';
-import type { Visit } from '@/types';
+import type { Visit, VisitPhoto } from '@/types';
 
 type SortOption = 'recent' | 'rating' | 'spend';
 type FilterTag = 'all' | 'high_rated' | 'with_notes' | 'solo';
@@ -42,15 +45,18 @@ export default function JournalScreen() {
     visits,
     visitsMeta,
     visitsSyncStatus,
+    photosSyncStatus,
     places,
     deleteVisit,
     retryVisitsSync,
+    retryPhotosSync,
   } = useFoodTrail();
 
   // Search, filter & sort states
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterTag>('all');
   const [sortOption, setSortOption] = useState<SortOption>('recent');
+  const [previewPhoto, setPreviewPhoto] = useState<VisitPhoto | null>(null);
 
   const handleGoBack = () => {
     if (router.canGoBack()) {
@@ -149,6 +155,26 @@ export default function JournalScreen() {
               {visitsSyncStatus.pendingCount > 0
                 ? `${visitsSyncStatus.pendingCount} pending · Retry`
                 : 'Sync failed · Retry'}
+            </Text>
+          </Pressable>
+        ) : photosSyncStatus.state === 'syncing' ? (
+          <View style={styles.syncPill}>
+            <Ionicons name="images-outline" size={11} color={colors.accent} />
+            <Text style={styles.syncPillText}>Uploading photos...</Text>
+          </View>
+        ) : photosSyncStatus.state === 'error' || photosSyncStatus.state === 'pending' ? (
+          <Pressable
+            style={({ pressed }) => [styles.syncPillPending, pressed && { opacity: 0.75 }]}
+            onPress={() => void retryPhotosSync()}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Retry photo upload"
+          >
+            <Ionicons name="cloud-upload-outline" size={11} color={colors.orange} />
+            <Text style={styles.syncPillPendingText}>
+              {photosSyncStatus.pendingCount === 1
+                ? '1 photo pending · Retry'
+                : `${photosSyncStatus.pendingCount} photos pending · Retry`}
             </Text>
           </Pressable>
         ) : visitsSyncStatus.state === 'synced' ? (
@@ -319,12 +345,19 @@ export default function JournalScreen() {
         renderItem={({ item }) => {
           const place = places.find((p) => p.id === item.placeId);
           const hasCatalogueMatch = Boolean(place);
-          const thumbUrl = place ? getRestaurantImage(place) : (item.photos && item.photos[0]) || null;
+          const photoItems = normalizeVisitPhotoItems(item).filter((p) => !p.deletedAt);
+          const thumbUrl = place ? getRestaurantImage(place) : null;
           const itemSync =
             visitsSyncStatus.state !== 'guest'
               ? visitsMeta[getVisitClientId(item)]?.syncStatus
               : undefined;
           const isLocalPending = itemSync === 'pending' || itemSync === 'failed';
+          const hasFailedPhoto =
+            visitsSyncStatus.state !== 'guest' &&
+            photoItems.some((p) => p.kind === 'local' && p.syncStatus === 'failed');
+          const hasPendingPhoto =
+            visitsSyncStatus.state !== 'guest' &&
+            photoItems.some((p) => p.kind === 'local' && p.syncStatus !== 'synced');
 
           return (
             <View style={styles.card}>
@@ -332,6 +365,13 @@ export default function JournalScreen() {
               <View style={styles.cardHeader}>
                 {thumbUrl ? (
                   <Image source={{ uri: thumbUrl }} style={styles.cardHeaderThumb} resizeMode="cover" />
+                ) : photoItems[0] ? (
+                  <VisitPhotoThumb
+                    photo={photoItems[0]}
+                    containerStyle={styles.cardHeaderThumb}
+                    imageStyle={styles.cardHeaderThumb}
+                    compactFallback
+                  />
                 ) : null}
                 <View style={styles.dateAndPlace}>
                   <View style={styles.dateBadge}>
@@ -420,10 +460,16 @@ export default function JournalScreen() {
               ) : null}
 
               {/* Attached Photos */}
-              {item.photos && item.photos.length > 0 ? (
+              {photoItems.length > 0 ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photosScroll}>
-                  {item.photos.map((uri, idx) => (
-                    <Image key={idx} source={{ uri }} style={styles.photoThumb} resizeMode="cover" />
+                  {photoItems.map((photo) => (
+                    <VisitPhotoThumb
+                      key={photo.clientId}
+                      photo={photo}
+                      containerStyle={styles.photoThumbContainer}
+                      imageStyle={styles.photoThumb}
+                      onPress={() => setPreviewPhoto(photo)}
+                    />
                   ))}
                 </ScrollView>
               ) : null}
@@ -446,6 +492,16 @@ export default function JournalScreen() {
                         {itemSync === 'failed' ? 'RETRY SYNC' : 'LOCAL PENDING'}
                       </Text>
                     </View>
+                  ) : hasFailedPhoto || hasPendingPhoto ? (
+                    <Pressable
+                      style={styles.localPendingTag}
+                      onPress={() => void retryPhotosSync()}
+                      hitSlop={6}
+                    >
+                      <Text style={styles.localPendingTagText}>
+                        {hasFailedPhoto ? 'RETRY PHOTO' : 'PHOTO PENDING'}
+                      </Text>
+                    </Pressable>
                   ) : null}
                 </View>
 
@@ -473,6 +529,31 @@ export default function JournalScreen() {
           );
         }}
       />
+
+      {/* Full-Screen Photo Lightbox Modal */}
+      <Modal
+        visible={Boolean(previewPhoto)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewPhoto(null)}
+      >
+        <View style={styles.lightboxOverlay}>
+          <Pressable
+            style={[styles.lightboxCloseBtn, { top: Math.max(insets.top, 16) + 12 }]}
+            onPress={() => setPreviewPhoto(null)}
+            hitSlop={12}
+          >
+            <Ionicons name="close" size={22} color={colors.white} />
+          </Pressable>
+          {previewPhoto ? (
+            <VisitPhotoThumb
+              photo={previewPhoto}
+              containerStyle={styles.lightboxImageWrap}
+              imageStyle={styles.lightboxImage}
+            />
+          ) : null}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -819,11 +900,46 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 2,
   },
-  photoThumb: {
-    width: 64,
-    height: 64,
+  photoThumbContainer: {
+    width: 68,
+    height: 68,
     borderRadius: radius.sm,
     backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  photoThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  lightboxOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(10, 14, 12, 0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  lightboxCloseBtn: {
+    position: 'absolute',
+    right: 20,
+    zIndex: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lightboxImageWrap: {
+    width: '100%',
+    maxWidth: 480,
+    aspectRatio: 1,
+    borderRadius: radius.md,
+    backgroundColor: 'transparent',
+  },
+  lightboxImage: {
+    width: '100%',
+    height: '100%',
   },
   cardFooter: {
     flexDirection: 'row',
