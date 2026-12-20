@@ -55,7 +55,7 @@ export default function ProfileScreen() {
     refreshProfile,
     updateProfile,
   } = useAuth();
-  const { places, savedIds, visits } = useFoodTrail();
+  const { places, savedIds, savedSyncStatus, visits } = useFoodTrail();
 
   // Auth UI state
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
@@ -564,7 +564,15 @@ export default function ProfileScreen() {
               </View>
               <View>
                 <Text style={styles.actionTitle}>Saved Bucket List ({savedIds.length})</Text>
-                <Text style={styles.actionSub}>Curated spots you want to try next</Text>
+                <Text style={styles.actionSub}>
+                  {savedSyncStatus.state === 'guest'
+                    ? 'Curated spots saved on this device'
+                    : savedSyncStatus.state === 'syncing'
+                      ? 'Syncing bookmarks with Supabase...'
+                      : savedSyncStatus.pendingCount > 0
+                        ? `${savedSyncStatus.pendingCount} bookmark change pending cloud sync`
+                        : 'All saved spots backed up to cloud'}
+                </Text>
               </View>
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.muted} />

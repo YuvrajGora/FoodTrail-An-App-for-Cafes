@@ -23,11 +23,29 @@ const LEGACY_VISITS_KEY = 'foodtrail:visits:v1';
 const GUEST_SAVED_KEY = 'foodtrail:guest:saved-place-ids:v1';
 const GUEST_VISITS_KEY = 'foodtrail:guest:visits:v1';
 
+export type SavedPlaceSyncStatus = 'pending' | 'synced' | 'failed';
+
+export type SavedPlaceMetaRecord = {
+  placeId: string;
+  active: boolean;
+  updatedAt: string;
+  deletedAt: string | null;
+  syncStatus: SavedPlaceSyncStatus;
+  fromInitialMigration?: boolean;
+  lastError?: string;
+};
+
+export type SavedPlacesMetaMap = Record<string, SavedPlaceMetaRecord>;
+
 export function getSavedPlacesKey(userId?: string | null): string {
   if (userId && typeof userId === 'string' && userId.trim()) {
     return `foodtrail:user:${userId.trim()}:saved-place-ids:v1`;
   }
   return GUEST_SAVED_KEY;
+}
+
+export function getSavedPlacesMetaKey(userId: string): string {
+  return `foodtrail:user:${userId.trim()}:saved-places-meta:v1`;
 }
 
 export function getVisitsKey(userId?: string | null): string {
@@ -67,6 +85,43 @@ export async function setSavedPlaceIds(ids: string[], userId?: string | null): P
   if (!userId) {
     await safeSetItem(LEGACY_SAVED_KEY, json);
   }
+}
+
+function isValidSavedPlaceMeta(item: unknown): item is SavedPlaceMetaRecord {
+  if (!item || typeof item !== 'object') return false;
+  const r = item as Record<string, unknown>;
+  return (
+    typeof r.placeId === 'string' &&
+    typeof r.active === 'boolean' &&
+    typeof r.updatedAt === 'string' &&
+    (r.deletedAt === null || typeof r.deletedAt === 'string') &&
+    (r.syncStatus === 'pending' || r.syncStatus === 'synced' || r.syncStatus === 'failed')
+  );
+}
+
+export async function getSavedPlacesMeta(userId: string): Promise<SavedPlacesMetaMap> {
+  if (!userId || !userId.trim()) return {};
+  try {
+    const raw = await safeGetItem(getSavedPlacesMetaKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+
+    const clean: SavedPlacesMetaMap = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isValidSavedPlaceMeta(v)) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export async function setSavedPlacesMeta(userId: string, meta: SavedPlacesMetaMap): Promise<void> {
+  if (!userId || !userId.trim()) return;
+  await safeSetItem(getSavedPlacesMetaKey(userId), JSON.stringify(meta));
 }
 
 function isValidVisit(item: unknown): item is Visit {
@@ -119,6 +174,7 @@ export async function setVisits(visits: Visit[], userId?: string | null): Promis
 export async function initializeUserPartition(userId: string): Promise<void> {
   if (!userId || typeof userId !== 'string' || isServerSide) return;
   const targetSavedKey = getSavedPlacesKey(userId);
+  const targetMetaKey = getSavedPlacesMetaKey(userId);
   const targetVisitsKey = getVisitsKey(userId);
 
   try {
@@ -126,7 +182,27 @@ export async function initializeUserPartition(userId: string): Promise<void> {
     if (existingSaved === null) {
       const guestSaved = await getSavedPlaceIds(null);
       if (guestSaved.length > 0) {
-        await safeSetItem(targetSavedKey, JSON.stringify(guestSaved));
+        const deduped = [...new Set(guestSaved)];
+        await safeSetItem(targetSavedKey, JSON.stringify(deduped));
+
+        // Seed sync metadata marking migrated guest bookmarks as pending initial sync
+        // with fromInitialMigration=true so remote newer tombstones are never overwritten.
+        const existingMeta = await safeGetItem(targetMetaKey);
+        if (existingMeta === null) {
+          const now = new Date().toISOString();
+          const initialMeta: SavedPlacesMetaMap = {};
+          for (const placeId of deduped) {
+            initialMeta[placeId] = {
+              placeId,
+              active: true,
+              updatedAt: now,
+              deletedAt: null,
+              syncStatus: 'pending',
+              fromInitialMigration: true,
+            };
+          }
+          await safeSetItem(targetMetaKey, JSON.stringify(initialMeta));
+        }
       }
     }
 

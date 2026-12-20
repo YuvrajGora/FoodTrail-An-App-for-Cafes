@@ -32,7 +32,14 @@ const CUISINE_FILTERS = [
 
 export default function BucketScreen() {
   const router = useRouter();
-  const { places, savedIds, toggleSaved } = useFoodTrail();
+  const {
+    places,
+    savedIds,
+    savedMeta,
+    savedSyncStatus,
+    removeSaved,
+    retrySavedSync,
+  } = useFoodTrail();
 
   // Search, filter, and sort state
   const [searchQuery, setSearchQuery] = useState('');
@@ -109,7 +116,37 @@ export default function BucketScreen() {
   const renderHeader = () => (
     <View style={styles.headerContainer}>
       <View style={styles.titleSection}>
-        <Text style={styles.kicker}>PLACES YOU WANT TO TRY</Text>
+        <View style={styles.titleTopRow}>
+          <Text style={styles.kicker}>PLACES YOU WANT TO TRY</Text>
+
+          {savedSyncStatus.state === 'syncing' ? (
+            <View style={styles.syncPill}>
+              <Ionicons name="sync-outline" size={11} color={colors.accent} />
+              <Text style={styles.syncPillText}>Syncing...</Text>
+            </View>
+          ) : savedSyncStatus.state === 'error' || savedSyncStatus.state === 'pending' ? (
+            <Pressable
+              style={({ pressed }) => [styles.syncPillPending, pressed && { opacity: 0.75 }]}
+              onPress={() => void retrySavedSync()}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Retry bookmark sync"
+            >
+              <Ionicons name="cloud-offline-outline" size={11} color={colors.orange} />
+              <Text style={styles.syncPillPendingText}>
+                {savedSyncStatus.pendingCount > 0
+                  ? `${savedSyncStatus.pendingCount} pending · Retry`
+                  : 'Sync failed · Retry'}
+              </Text>
+            </Pressable>
+          ) : savedSyncStatus.state === 'synced' ? (
+            <View style={styles.syncPill}>
+              <Ionicons name="cloud-done-outline" size={11} color={colors.accent} />
+              <Text style={styles.syncPillText}>Cloud synced</Text>
+            </View>
+          ) : null}
+        </View>
+
         <Text style={styles.title}>Bucket List</Text>
         <Text style={styles.sub}>
           {allSavedPlaces.length === 1
@@ -276,6 +313,8 @@ export default function BucketScreen() {
         renderItem={({ item }) => {
           const imageUrl = getRestaurantImage(item);
           const isVerified = item.verificationStatus === 'Verified';
+          const itemSync = savedSyncStatus.state !== 'guest' ? savedMeta[item.id]?.syncStatus : undefined;
+          const isLocalPending = itemSync === 'pending' || itemSync === 'failed';
 
           return (
             <Pressable
@@ -294,7 +333,7 @@ export default function BucketScreen() {
                       style={styles.removeIconBtn}
                       onPress={(e) => {
                         e.stopPropagation();
-                        toggleSaved(item.id);
+                        void removeSaved(item.id);
                       }}
                       hitSlop={10}
                       accessibilityLabel="Remove from bucket list"
@@ -322,10 +361,19 @@ export default function BucketScreen() {
 
               {/* Card Footer Actions */}
               <View style={styles.cardFooter}>
-                <View style={[styles.statusTag, isVerified ? styles.statusVerified : styles.statusPending]}>
-                  <Text style={[styles.statusTagText, isVerified ? styles.statusVerifiedText : styles.statusPendingText]}>
-                    {isVerified ? 'VERIFIED SPOT' : 'CANDIDATE'}
-                  </Text>
+                <View style={styles.footerTagRow}>
+                  <View style={[styles.statusTag, isVerified ? styles.statusVerified : styles.statusPending]}>
+                    <Text style={[styles.statusTagText, isVerified ? styles.statusVerifiedText : styles.statusPendingText]}>
+                      {isVerified ? 'VERIFIED SPOT' : 'CANDIDATE'}
+                    </Text>
+                  </View>
+                  {isLocalPending ? (
+                    <View style={styles.localPendingTag}>
+                      <Text style={styles.localPendingTagText}>
+                        {itemSync === 'failed' ? 'RETRY SYNC' : 'LOCAL PENDING'}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
 
                 <View style={styles.actionButtonGroup}>
@@ -344,7 +392,7 @@ export default function BucketScreen() {
                     style={({ pressed }) => [styles.removeBtn, pressed && { opacity: 0.6 }]}
                     onPress={(e) => {
                       e.stopPropagation();
-                      toggleSaved(item.id);
+                      void removeSaved(item.id);
                     }}
                   >
                     <Text style={styles.removeBtnText}>Remove</Text>
@@ -378,6 +426,62 @@ const styles = StyleSheet.create({
   titleSection: {
     gap: 4,
     paddingTop: 4,
+  },
+  titleTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  syncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.accentSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  syncPillText: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  syncPillPending: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FDF0EC',
+    borderWidth: 1,
+    borderColor: '#F5C8BA',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  syncPillPendingText: {
+    color: colors.orange,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  footerTagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  localPendingTag: {
+    backgroundColor: '#FDF0EC',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  localPendingTagText: {
+    color: colors.orange,
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   kicker: {
     color: colors.muted,
