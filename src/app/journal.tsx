@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/SearchBar';
 import { useFoodTrail } from '@/context/FoodTrailContext';
 import { getRestaurantImage } from '@/data/restaurantImages';
+import { getVisitClientId } from '@/lib/storage';
 import { colors, radius } from '@/theme/colors';
 import type { Visit } from '@/types';
 
@@ -37,7 +38,14 @@ function formatDateDisplay(dateStr: string): string {
 export default function JournalScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { visits, places, deleteVisit } = useFoodTrail();
+  const {
+    visits,
+    visitsMeta,
+    visitsSyncStatus,
+    places,
+    deleteVisit,
+    retryVisitsSync,
+  } = useFoodTrail();
 
   // Search, filter & sort states
   const [searchQuery, setSearchQuery] = useState('');
@@ -122,6 +130,33 @@ export default function JournalScreen() {
           <Ionicons name="arrow-back" size={18} color={colors.accent} />
           <Text style={styles.backText}>BACK</Text>
         </Pressable>
+
+        {visitsSyncStatus.state === 'syncing' ? (
+          <View style={styles.syncPill}>
+            <Ionicons name="sync-outline" size={11} color={colors.accent} />
+            <Text style={styles.syncPillText}>Syncing...</Text>
+          </View>
+        ) : visitsSyncStatus.state === 'error' || visitsSyncStatus.state === 'pending' ? (
+          <Pressable
+            style={({ pressed }) => [styles.syncPillPending, pressed && { opacity: 0.75 }]}
+            onPress={() => void retryVisitsSync()}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Retry visit sync"
+          >
+            <Ionicons name="cloud-offline-outline" size={11} color={colors.orange} />
+            <Text style={styles.syncPillPendingText}>
+              {visitsSyncStatus.pendingCount > 0
+                ? `${visitsSyncStatus.pendingCount} pending · Retry`
+                : 'Sync failed · Retry'}
+            </Text>
+          </Pressable>
+        ) : visitsSyncStatus.state === 'synced' ? (
+          <View style={styles.syncPill}>
+            <Ionicons name="cloud-done-outline" size={11} color={colors.accent} />
+            <Text style={styles.syncPillText}>Cloud synced</Text>
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.titleRow}>
@@ -285,6 +320,11 @@ export default function JournalScreen() {
           const place = places.find((p) => p.id === item.placeId);
           const hasCatalogueMatch = Boolean(place);
           const thumbUrl = place ? getRestaurantImage(place) : (item.photos && item.photos[0]) || null;
+          const itemSync =
+            visitsSyncStatus.state !== 'guest'
+              ? visitsMeta[getVisitClientId(item)]?.syncStatus
+              : undefined;
+          const isLocalPending = itemSync === 'pending' || itemSync === 'failed';
 
           return (
             <View style={styles.card}>
@@ -390,17 +430,24 @@ export default function JournalScreen() {
 
               {/* Card Footer: Action Buttons */}
               <View style={styles.cardFooter}>
-                {place ? (
-                  <Pressable
-                    style={styles.viewPlaceLink}
-                    onPress={() => router.push(`/place/${place.id}`)}
-                  >
-                    <Ionicons name="location-outline" size={13} color={colors.accent} />
-                    <Text style={styles.viewPlaceLinkText}>View Catalogue Spot</Text>
-                  </Pressable>
-                ) : (
-                  <View />
-                )}
+                <View style={styles.footerLeftGroup}>
+                  {place ? (
+                    <Pressable
+                      style={styles.viewPlaceLink}
+                      onPress={() => router.push(`/place/${place.id}`)}
+                    >
+                      <Ionicons name="location-outline" size={13} color={colors.accent} />
+                      <Text style={styles.viewPlaceLinkText}>View Catalogue Spot</Text>
+                    </Pressable>
+                  ) : null}
+                  {isLocalPending ? (
+                    <View style={styles.localPendingTag}>
+                      <Text style={styles.localPendingTagText}>
+                        {itemSync === 'failed' ? 'RETRY SYNC' : 'LOCAL PENDING'}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
 
                 <View style={styles.actionBtnGroup}>
                   <Pressable
@@ -446,7 +493,61 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   topNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
     paddingVertical: 2,
+  },
+  syncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.accentSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  syncPillText: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  syncPillPending: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FDF0EC',
+    borderWidth: 1,
+    borderColor: '#F5C8BA',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  syncPillPendingText: {
+    color: colors.orange,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  footerLeftGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  localPendingTag: {
+    backgroundColor: '#FDF0EC',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  localPendingTagText: {
+    color: colors.orange,
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   backBtn: {
     flexDirection: 'row',

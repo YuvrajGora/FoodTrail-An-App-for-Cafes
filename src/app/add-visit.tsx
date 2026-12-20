@@ -254,8 +254,12 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
         { text: 'Done', onPress: () => router.replace('/journal') },
       ]);
     } else {
+      const generatedId = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const nowIso = new Date().toISOString();
       const newVisit: Visit = {
-        id: `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        id: generatedId,
+        clientId: generatedId,
+        remoteId: null,
         placeId: selectedPlaceId,
         placeName: trimmedName,
         visitDate: date,
@@ -267,7 +271,8 @@ function VisitForm({ existingVisit, matchedPlace, places, addVisit, updateVisit 
         companions: companions.trim(),
         notes: notes.trim(),
         photos,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
       await addVisit(newVisit);
       router.replace('/journal');

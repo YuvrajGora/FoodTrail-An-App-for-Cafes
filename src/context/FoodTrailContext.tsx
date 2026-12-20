@@ -13,11 +13,15 @@ import type { Place, Visit } from '../types';
 import {
   getSavedPlaceIds,
   getSavedPlacesMeta,
+  getVisitClientId,
   getVisits,
+  getVisitsMeta,
   setSavedPlaceIds,
   setSavedPlacesMeta,
   setVisits,
+  setVisitsMeta,
   type SavedPlacesMetaMap,
+  type VisitsMetaMap,
 } from '../lib/storage';
 import {
   computeSavedSyncSummary,
@@ -25,6 +29,12 @@ import {
   syncSingleSavedPlace,
   type SavedSyncSummary,
 } from '../lib/savedPlacesSync';
+import {
+  computeVisitsSyncSummary,
+  syncSingleVisit,
+  syncVisitsForUser,
+  type VisitsSyncSummary,
+} from '../lib/visitsSync';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 
@@ -34,11 +44,14 @@ type FoodTrailContextValue = {
   savedMeta: SavedPlacesMetaMap;
   savedSyncStatus: SavedSyncSummary;
   visits: Visit[];
+  visitsMeta: VisitsMetaMap;
+  visitsSyncStatus: VisitsSyncSummary;
   ready: boolean;
   toggleSaved: (placeId: string) => Promise<void>;
   removeSaved: (placeId: string) => Promise<void>;
   isSaved: (placeId: string) => boolean;
   retrySavedSync: () => Promise<void>;
+  retryVisitsSync: () => Promise<void>;
   addVisit: (visit: Visit) => Promise<void>;
   updateVisit: (visit: Visit) => Promise<void>;
   deleteVisit: (visitId: string) => Promise<void>;
@@ -57,7 +70,13 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
   const [isSyncingSaved, setIsSyncingSaved] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+
   const [visits, setVisitsState] = useState<Visit[]>([]);
+  const [visitsMeta, setVisitsMetaState] = useState<VisitsMetaMap>({});
+  const [isSyncingVisits, setIsSyncingVisits] = useState(false);
+  const [lastVisitsSyncedAt, setLastVisitsSyncedAt] = useState<string | null>(null);
+  const [lastVisitsSyncError, setLastVisitsSyncError] = useState<string | null>(null);
+
   const [ready, setReady] = useState(false);
 
   // Refs prevent race conditions across concurrent taps, network latency, and account switches
@@ -65,8 +84,11 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
   const savedIdsRef = useRef<string[]>([]);
   const savedMetaRef = useRef<SavedPlacesMetaMap>({});
   const visitsRef = useRef<Visit[]>([]);
+  const visitsMetaRef = useRef<VisitsMetaMap>({});
   const mutationSeqRef = useRef<number>(0);
+  const visitMutationSeqRef = useRef<number>(0);
   const syncInFlightRef = useRef<boolean>(false);
+  const visitsSyncInFlightRef = useRef<boolean>(false);
 
   const runSavedSync = useCallback(async (targetUserId: string) => {
     if (!targetUserId || !isSupabaseConfigured || syncInFlightRef.current) return;
@@ -111,33 +133,85 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Reload partitioned storage and trigger saved_places sync whenever active user changes
+  const runVisitsSync = useCallback(async (targetUserId: string) => {
+    if (!targetUserId || !isSupabaseConfigured || visitsSyncInFlightRef.current) return;
+    if (activeUserIdRef.current !== targetUserId) return;
+
+    visitsSyncInFlightRef.current = true;
+    setIsSyncingVisits(true);
+    setLastVisitsSyncError(null);
+
+    try {
+      while (activeUserIdRef.current === targetUserId) {
+        const startSeq = visitMutationSeqRef.current;
+        const result = await syncVisitsForUser(targetUserId, validPlaceIdSet, {
+          isStale: () => activeUserIdRef.current !== targetUserId || visitMutationSeqRef.current !== startSeq,
+        });
+
+        if (activeUserIdRef.current !== targetUserId) {
+          return;
+        }
+
+        if (result.stale) {
+          // A visit was created, edited, or deleted locally while sync was in flight; loop cleanly
+          continue;
+        }
+
+        visitsRef.current = result.visits;
+        visitsMetaRef.current = result.meta;
+        setVisitsState(result.visits);
+        setVisitsMetaState(result.meta);
+
+        if (result.ok) {
+          setLastVisitsSyncedAt(result.syncedAt ?? new Date().toISOString());
+          setLastVisitsSyncError(null);
+        } else if (result.error) {
+          setLastVisitsSyncError(result.error);
+        }
+        return;
+      }
+    } finally {
+      visitsSyncInFlightRef.current = false;
+      setIsSyncingVisits(false);
+    }
+  }, []);
+
+  // Reload partitioned storage and trigger saved_places + visits sync whenever active user changes
   useEffect(() => {
     let active = true;
     activeUserIdRef.current = currentUserId;
     mutationSeqRef.current += 1;
+    visitMutationSeqRef.current += 1;
 
     Promise.all([
       getSavedPlaceIds(currentUserId),
       currentUserId ? getSavedPlacesMeta(currentUserId) : Promise.resolve({} as SavedPlacesMetaMap),
       getVisits(currentUserId),
+      currentUserId ? getVisitsMeta(currentUserId) : Promise.resolve({} as VisitsMetaMap),
     ])
-      .then(([saved, meta, recentVisits]) => {
+      .then(([saved, meta, recentVisits, vMeta]) => {
         if (!active || activeUserIdRef.current !== currentUserId) return;
 
         savedIdsRef.current = saved;
         savedMetaRef.current = meta;
         visitsRef.current = recentVisits;
+        visitsMetaRef.current = vMeta;
 
         setSavedIds(saved);
         setSavedMeta(meta);
-        setVisitsState(recentVisits);
         setLastSyncedAt(null);
         setLastSyncError(null);
+
+        setVisitsState(recentVisits);
+        setVisitsMetaState(vMeta);
+        setLastVisitsSyncedAt(null);
+        setLastVisitsSyncError(null);
+
         setReady(true);
 
         if (currentUserId && !authLoading && isSupabaseConfigured) {
           void runSavedSync(currentUserId);
+          void runVisitsSync(currentUserId);
         }
       })
       .catch(() => {
@@ -147,23 +221,27 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [currentUserId, authLoading, runSavedSync]);
+  }, [currentUserId, authLoading, runSavedSync, runVisitsSync]);
 
-  // Retry pending/failed saved_places when the app returns to foreground
+  // Retry pending/failed bookmarks and visits when the app returns to foreground
   useEffect(() => {
     if (Platform.OS === 'web' || !currentUserId || !isSupabaseConfigured) return;
 
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active' && activeUserIdRef.current === currentUserId) {
-        const hasUnsynced = Object.values(savedMetaRef.current).some((m) => m.syncStatus !== 'synced');
-        if (hasUnsynced) {
+        const hasUnsyncedSaved = Object.values(savedMetaRef.current).some((m) => m.syncStatus !== 'synced');
+        if (hasUnsyncedSaved) {
           void runSavedSync(currentUserId);
+        }
+        const hasUnsyncedVisits = Object.values(visitsMetaRef.current).some((m) => m.syncStatus !== 'synced');
+        if (hasUnsyncedVisits) {
+          void runVisitsSync(currentUserId);
         }
       }
     });
 
     return () => subscription.remove();
-  }, [currentUserId, runSavedSync]);
+  }, [currentUserId, runSavedSync, runVisitsSync]);
 
   const applyBookmarkChange = useCallback(
     async (placeId: string, shouldBeSaved: boolean) => {
@@ -259,6 +337,12 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     await runSavedSync(uid);
   }, [runSavedSync]);
 
+  const retryVisitsSync = useCallback(async () => {
+    const uid = activeUserIdRef.current;
+    if (!uid) return;
+    await runVisitsSync(uid);
+  }, [runVisitsSync]);
+
   const isSaved = useCallback(
     (placeId: string) => {
       return savedIds.includes(placeId);
@@ -266,36 +350,199 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     [savedIds]
   );
 
+  const syncVisitMutationInBackground = useCallback(
+    async (targetUserId: string, visit: Visit, active: boolean, actionIso: string) => {
+      const clientId = getVisitClientId(visit);
+      const syncResult = await syncSingleVisit({
+        userId: targetUserId,
+        visit,
+        active,
+        actionIso,
+        validPlaceIds: validPlaceIdSet,
+      });
+
+      // Guard against account switch, logout, or newer local mutation on this same visit
+      if (activeUserIdRef.current !== targetUserId) return;
+      const currentMetaEntry = visitsMetaRef.current[clientId];
+      if (currentMetaEntry && currentMetaEntry.updatedAt !== actionIso) {
+        return;
+      }
+
+      const nextMeta: VisitsMetaMap = {
+        ...visitsMetaRef.current,
+        [clientId]: syncResult.record,
+      };
+      visitsMetaRef.current = nextMeta;
+      setVisitsMetaState(nextMeta);
+      await setVisitsMeta(targetUserId, nextMeta);
+
+      // Update local active visit record with confirmed remote UUID & server timestamps
+      if (syncResult.ok && active && syncResult.syncedVisit) {
+        const synced = syncResult.syncedVisit;
+        const nextVisits = visitsRef.current.map((v) =>
+          getVisitClientId(v) === clientId ? synced : v
+        );
+        visitsRef.current = nextVisits;
+        setVisitsState(nextVisits);
+        await setVisits(nextVisits, targetUserId);
+      }
+
+      if (syncResult.ok) {
+        setLastVisitsSyncedAt(new Date().toISOString());
+        setLastVisitsSyncError(null);
+      } else if (syncResult.error) {
+        setLastVisitsSyncError(syncResult.error);
+      }
+    },
+    []
+  );
+
   const addVisit = useCallback(
     async (visit: Visit) => {
-      const next = [visit, ...visitsRef.current];
+      const targetUserId = activeUserIdRef.current;
+      visitMutationSeqRef.current += 1;
+
+      const actionIso = visit.updatedAt ?? visit.createdAt ?? new Date().toISOString();
+      const clientId = getVisitClientId(visit);
+      const normalizedVisit: Visit = {
+        ...visit,
+        clientId,
+        remoteId: visit.remoteId ?? null,
+        updatedAt: actionIso,
+      };
+
+      const next = [normalizedVisit, ...visitsRef.current];
       visitsRef.current = next;
       setVisitsState(next);
-      await setVisits(next, currentUserId);
+      await setVisits(next, targetUserId);
+
+      // Guest mode stays purely local
+      if (!targetUserId || !isSupabaseConfigured) {
+        return;
+      }
+
+      const pendingMeta: VisitsMetaMap = {
+        ...visitsMetaRef.current,
+        [clientId]: {
+          clientId,
+          remoteId: normalizedVisit.remoteId ?? null,
+          active: true,
+          updatedAt: actionIso,
+          deletedAt: null,
+          syncStatus: 'pending',
+          fromInitialMigration: false,
+          snapshot: normalizedVisit,
+        },
+      };
+
+      visitsMetaRef.current = pendingMeta;
+      setVisitsMetaState(pendingMeta);
+      await setVisitsMeta(targetUserId, pendingMeta);
+
+      void syncVisitMutationInBackground(targetUserId, normalizedVisit, true, actionIso);
     },
-    [currentUserId]
+    [syncVisitMutationInBackground]
   );
 
   const updateVisit = useCallback(
     async (updatedVisit: Visit) => {
+      const targetUserId = activeUserIdRef.current;
+      visitMutationSeqRef.current += 1;
+
+      const actionIso = new Date().toISOString();
+      const clientId = getVisitClientId(updatedVisit);
+      const existingMeta = visitsMetaRef.current[clientId];
+      const existingVisit = visitsRef.current.find((v) => v.id === updatedVisit.id);
+
+      const normalizedVisit: Visit = {
+        ...updatedVisit,
+        clientId,
+        remoteId: updatedVisit.remoteId ?? existingVisit?.remoteId ?? existingMeta?.remoteId ?? null,
+        updatedAt: actionIso,
+      };
+
       const next = visitsRef.current.map((v) =>
-        v.id === updatedVisit.id ? { ...updatedVisit, updatedAt: new Date().toISOString() } : v
+        v.id === updatedVisit.id ? normalizedVisit : v
       );
       visitsRef.current = next;
       setVisitsState(next);
-      await setVisits(next, currentUserId);
+      await setVisits(next, targetUserId);
+
+      if (!targetUserId || !isSupabaseConfigured) {
+        return;
+      }
+
+      const pendingMeta: VisitsMetaMap = {
+        ...visitsMetaRef.current,
+        [clientId]: {
+          clientId,
+          remoteId: normalizedVisit.remoteId ?? null,
+          active: true,
+          updatedAt: actionIso,
+          deletedAt: null,
+          syncStatus: 'pending',
+          fromInitialMigration: false,
+          snapshot: normalizedVisit,
+        },
+      };
+
+      visitsMetaRef.current = pendingMeta;
+      setVisitsMetaState(pendingMeta);
+      await setVisitsMeta(targetUserId, pendingMeta);
+
+      void syncVisitMutationInBackground(targetUserId, normalizedVisit, true, actionIso);
     },
-    [currentUserId]
+    [syncVisitMutationInBackground]
   );
 
   const deleteVisit = useCallback(
     async (visitId: string) => {
+      const targetUserId = activeUserIdRef.current;
+      visitMutationSeqRef.current += 1;
+
+      const targetVisit = visitsRef.current.find(
+        (v) => v.id === visitId || getVisitClientId(v) === visitId
+      );
       const next = visitsRef.current.filter((v) => v.id !== visitId);
       visitsRef.current = next;
       setVisitsState(next);
-      await setVisits(next, currentUserId);
+      await setVisits(next, targetUserId);
+
+      if (!targetUserId || !isSupabaseConfigured || !targetVisit) {
+        return;
+      }
+
+      const actionIso = new Date().toISOString();
+      const clientId = getVisitClientId(targetVisit);
+      const existingMeta = visitsMetaRef.current[clientId];
+      const tombstoneSnapshot: Visit = {
+        ...targetVisit,
+        clientId,
+        remoteId: targetVisit.remoteId ?? existingMeta?.remoteId ?? null,
+        updatedAt: actionIso,
+      };
+
+      const pendingTombstone: VisitsMetaMap = {
+        ...visitsMetaRef.current,
+        [clientId]: {
+          clientId,
+          remoteId: tombstoneSnapshot.remoteId ?? null,
+          active: false,
+          updatedAt: actionIso,
+          deletedAt: actionIso,
+          syncStatus: 'pending',
+          fromInitialMigration: false,
+          snapshot: tombstoneSnapshot,
+        },
+      };
+
+      visitsMetaRef.current = pendingTombstone;
+      setVisitsMetaState(pendingTombstone);
+      await setVisitsMeta(targetUserId, pendingTombstone);
+
+      void syncVisitMutationInBackground(targetUserId, tombstoneSnapshot, false, actionIso);
     },
-    [currentUserId]
+    [syncVisitMutationInBackground]
   );
 
   const savedSyncStatus = useMemo(
@@ -310,6 +557,18 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
     [currentUserId, savedMeta, isSyncingSaved, lastSyncedAt, lastSyncError]
   );
 
+  const visitsSyncStatus = useMemo(
+    () =>
+      computeVisitsSyncSummary(
+        currentUserId,
+        visitsMeta,
+        isSyncingVisits,
+        lastVisitsSyncedAt,
+        lastVisitsSyncError
+      ),
+    [currentUserId, visitsMeta, isSyncingVisits, lastVisitsSyncedAt, lastVisitsSyncError]
+  );
+
   const value = useMemo(
     () => ({
       places: seedPlaces,
@@ -317,11 +576,14 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
       savedMeta,
       savedSyncStatus,
       visits,
+      visitsMeta,
+      visitsSyncStatus,
       ready,
       toggleSaved,
       removeSaved,
       isSaved,
       retrySavedSync,
+      retryVisitsSync,
       addVisit,
       updateVisit,
       deleteVisit,
@@ -331,11 +593,14 @@ export function FoodTrailProvider({ children }: { children: React.ReactNode }) {
       savedMeta,
       savedSyncStatus,
       visits,
+      visitsMeta,
+      visitsSyncStatus,
       ready,
       toggleSaved,
       removeSaved,
       isSaved,
       retrySavedSync,
+      retryVisitsSync,
       addVisit,
       updateVisit,
       deleteVisit,

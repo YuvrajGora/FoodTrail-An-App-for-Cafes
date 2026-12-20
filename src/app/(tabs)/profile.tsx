@@ -55,7 +55,7 @@ export default function ProfileScreen() {
     refreshProfile,
     updateProfile,
   } = useAuth();
-  const { places, savedIds, savedSyncStatus, visits } = useFoodTrail();
+  const { places, savedIds, savedSyncStatus, visits, visitsSyncStatus } = useFoodTrail();
 
   // Auth UI state
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
@@ -547,7 +547,15 @@ export default function ProfileScreen() {
               </View>
               <View>
                 <Text style={styles.actionTitle}>Dining Journal ({visits.length})</Text>
-                <Text style={styles.actionSub}>Chronological history of meals & ratings</Text>
+                <Text style={styles.actionSub}>
+                  {visitsSyncStatus.state === 'guest'
+                    ? 'Chronological history stored on this device'
+                    : visitsSyncStatus.state === 'syncing'
+                      ? 'Syncing dining journal with Supabase...'
+                      : visitsSyncStatus.pendingCount > 0
+                        ? `${visitsSyncStatus.pendingCount} visit change pending cloud sync`
+                        : 'All visits synced to cloud'}
+                </Text>
               </View>
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.muted} />

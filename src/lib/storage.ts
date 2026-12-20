@@ -37,6 +37,22 @@ export type SavedPlaceMetaRecord = {
 
 export type SavedPlacesMetaMap = Record<string, SavedPlaceMetaRecord>;
 
+export type VisitSyncStatus = 'pending' | 'synced' | 'failed';
+
+export type VisitMetaRecord = {
+  clientId: string;
+  remoteId: string | null;
+  active: boolean;
+  updatedAt: string;
+  deletedAt: string | null;
+  syncStatus: VisitSyncStatus;
+  fromInitialMigration?: boolean;
+  snapshot?: Visit;
+  lastError?: string;
+};
+
+export type VisitsMetaMap = Record<string, VisitMetaRecord>;
+
 export function getSavedPlacesKey(userId?: string | null): string {
   if (userId && typeof userId === 'string' && userId.trim()) {
     return `foodtrail:user:${userId.trim()}:saved-place-ids:v1`;
@@ -53,6 +69,14 @@ export function getVisitsKey(userId?: string | null): string {
     return `foodtrail:user:${userId.trim()}:visits:v1`;
   }
   return GUEST_VISITS_KEY;
+}
+
+export function getVisitsMetaKey(userId: string): string {
+  return `foodtrail:user:${userId.trim()}:visits-meta:v1`;
+}
+
+export function getVisitClientId(visit: Pick<Visit, 'id' | 'clientId'>): string {
+  return (visit.clientId && visit.clientId.trim()) || visit.id;
 }
 
 export async function getSavedPlaceIds(userId?: string | null): Promise<string[]> {
@@ -134,6 +158,15 @@ function isValidVisit(item: unknown): item is Visit {
   );
 }
 
+function normalizeVisit(v: Visit): Visit {
+  const clientId = getVisitClientId(v);
+  return {
+    ...v,
+    clientId,
+    updatedAt: v.updatedAt ?? v.createdAt ?? new Date().toISOString(),
+  };
+}
+
 export async function getVisits(userId?: string | null): Promise<Visit[]> {
   try {
     const key = getVisitsKey(userId);
@@ -149,7 +182,7 @@ export async function getVisits(userId?: string | null): Promise<Visit[]> {
 
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter(isValidVisit) : [];
+    return Array.isArray(parsed) ? parsed.filter(isValidVisit).map(normalizeVisit) : [];
   } catch {
     return [];
   }
@@ -157,13 +190,51 @@ export async function getVisits(userId?: string | null): Promise<Visit[]> {
 
 export async function setVisits(visits: Visit[], userId?: string | null): Promise<void> {
   const key = getVisitsKey(userId);
-  const json = JSON.stringify(visits);
+  const json = JSON.stringify(visits.map(normalizeVisit));
   await safeSetItem(key, json);
 
   // Maintain legacy key in sync for guest mode backward compatibility
   if (!userId) {
     await safeSetItem(LEGACY_VISITS_KEY, json);
   }
+}
+
+function isValidVisitMeta(item: unknown): item is VisitMetaRecord {
+  if (!item || typeof item !== 'object') return false;
+  const r = item as Record<string, unknown>;
+  return (
+    typeof r.clientId === 'string' &&
+    (r.remoteId === null || typeof r.remoteId === 'string') &&
+    typeof r.active === 'boolean' &&
+    typeof r.updatedAt === 'string' &&
+    (r.deletedAt === null || typeof r.deletedAt === 'string') &&
+    (r.syncStatus === 'pending' || r.syncStatus === 'synced' || r.syncStatus === 'failed')
+  );
+}
+
+export async function getVisitsMeta(userId: string): Promise<VisitsMetaMap> {
+  if (!userId || !userId.trim()) return {};
+  try {
+    const raw = await safeGetItem(getVisitsMetaKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+
+    const clean: VisitsMetaMap = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isValidVisitMeta(v)) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export async function setVisitsMeta(userId: string, meta: VisitsMetaMap): Promise<void> {
+  if (!userId || !userId.trim()) return;
+  await safeSetItem(getVisitsMetaKey(userId), JSON.stringify(meta));
 }
 
 /**
@@ -174,8 +245,9 @@ export async function setVisits(visits: Visit[], userId?: string | null): Promis
 export async function initializeUserPartition(userId: string): Promise<void> {
   if (!userId || typeof userId !== 'string' || isServerSide) return;
   const targetSavedKey = getSavedPlacesKey(userId);
-  const targetMetaKey = getSavedPlacesMetaKey(userId);
+  const targetSavedMetaKey = getSavedPlacesMetaKey(userId);
   const targetVisitsKey = getVisitsKey(userId);
+  const targetVisitsMetaKey = getVisitsMetaKey(userId);
 
   try {
     const existingSaved = await safeGetItem(targetSavedKey);
@@ -185,10 +257,8 @@ export async function initializeUserPartition(userId: string): Promise<void> {
         const deduped = [...new Set(guestSaved)];
         await safeSetItem(targetSavedKey, JSON.stringify(deduped));
 
-        // Seed sync metadata marking migrated guest bookmarks as pending initial sync
-        // with fromInitialMigration=true so remote newer tombstones are never overwritten.
-        const existingMeta = await safeGetItem(targetMetaKey);
-        if (existingMeta === null) {
+        const existingSavedMeta = await safeGetItem(targetSavedMetaKey);
+        if (existingSavedMeta === null) {
           const now = new Date().toISOString();
           const initialMeta: SavedPlacesMetaMap = {};
           for (const placeId of deduped) {
@@ -201,7 +271,7 @@ export async function initializeUserPartition(userId: string): Promise<void> {
               fromInitialMigration: true,
             };
           }
-          await safeSetItem(targetMetaKey, JSON.stringify(initialMeta));
+          await safeSetItem(targetSavedMetaKey, JSON.stringify(initialMeta));
         }
       }
     }
@@ -210,7 +280,27 @@ export async function initializeUserPartition(userId: string): Promise<void> {
     if (existingVisits === null) {
       const guestVisits = await getVisits(null);
       if (guestVisits.length > 0) {
-        await safeSetItem(targetVisitsKey, JSON.stringify(guestVisits));
+        const normalized = guestVisits.map(normalizeVisit);
+        await safeSetItem(targetVisitsKey, JSON.stringify(normalized));
+
+        const existingVisitsMeta = await safeGetItem(targetVisitsMetaKey);
+        if (existingVisitsMeta === null) {
+          const initialVisitMeta: VisitsMetaMap = {};
+          for (const v of normalized) {
+            const clientId = getVisitClientId(v);
+            initialVisitMeta[clientId] = {
+              clientId,
+              remoteId: null,
+              active: true,
+              updatedAt: v.updatedAt ?? v.createdAt ?? new Date().toISOString(),
+              deletedAt: null,
+              syncStatus: 'pending',
+              fromInitialMigration: true,
+              snapshot: v,
+            };
+          }
+          await safeSetItem(targetVisitsMetaKey, JSON.stringify(initialVisitMeta));
+        }
       }
     }
   } catch (error) {

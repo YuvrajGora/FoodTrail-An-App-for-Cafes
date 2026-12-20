@@ -19,6 +19,8 @@ export type Place = {
 
 export type Visit = {
   id: string;
+  clientId?: string;
+  remoteId?: string | null;
   placeId: string;
   placeName: string;
   visitDate: string;
